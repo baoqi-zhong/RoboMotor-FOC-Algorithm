@@ -165,7 +165,14 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
         }
         else
         {
-            targetVelocity = defaultVelocityLimit;
+            if(enableSpeedCloseLoop)
+            {
+                targetVelocity = defaultVelocityLimit;
+            }
+            else
+            {
+                targetIq = defaultIqLimit;
+            }
         }
     }
 
@@ -258,10 +265,6 @@ void Motor<genericConfigStatic, MotorHardware>::run4KhzLoop()
     {
         velocityPID.setOutputLimit(FABS(defaultIqLimit));
         targetIq = velocityPID(targetVelocity, encoder.RAD_shaftAngularVelocity);
-    }
-    else
-    {
-        targetIq = defaultIqLimit;
     }
 }
 
