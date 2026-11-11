@@ -20,6 +20,7 @@
 extern "C" float sinf(float x);
 extern "C" float cosf(float x);
 extern "C" float atan2f(float y, float x);
+#elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
 #endif
 
 namespace Utils::Trigonometric
@@ -76,6 +77,71 @@ void setFunction(uint32_t function)
 } // namespace
 #endif
 
+#if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
+namespace
+{
+float wrapToPi(float angle)
+{
+    angle = FMOD(angle + PI, TWO_PI);
+    if(angle < 0.0f)
+        angle += TWO_PI;
+    return angle - PI;
+}
+
+float softwareSin(float angle)
+{
+    angle = wrapToPi(angle);
+    if(angle > PI * 0.5f)
+        angle = PI - angle;
+    else if(angle < -PI * 0.5f)
+        angle = -PI - angle;
+
+    const float angleSquared = angle * angle;
+    return angle * (1.0f + angleSquared *
+                    (-1.0f / 6.0f + angleSquared *
+                     (1.0f / 120.0f - angleSquared / 5040.0f)));
+}
+
+float softwareCos(float angle)
+{
+    return softwareSin(angle + PI * 0.5f);
+}
+
+float softwareAtanUnit(float value)
+{
+    const float valueSquared = value * value;
+    return value * (0.9998660f + valueSquared *
+                    (-0.3302995f + valueSquared *
+                     (0.1801410f + valueSquared *
+                      (-0.0851330f + valueSquared * 0.0208351f))));
+}
+
+float softwareAtan2(float y, float x)
+{
+    if(x == 0.0f)
+        return y >= 0.0f ? PI * 0.5f : -PI * 0.5f;
+
+    float angle;
+    if(FABS(x) >= FABS(y))
+    {
+        angle = softwareAtanUnit(y / x);
+        if(x < 0.0f)
+            angle += y >= 0.0f ? PI : -PI;
+    }
+    else
+    {
+        const float reciprocalAtan = softwareAtanUnit(FABS(x) / FABS(y));
+        angle = y >= 0.0f ? PI * 0.5f - reciprocalAtan
+                          : -PI * 0.5f + reciprocalAtan;
+        if(x < 0.0f)
+            angle = y >= 0.0f ? PI - angle : -PI - angle;
+    }
+
+    return angle;
+}
+} // namespace
+#endif
+
 void init()
 {
 #if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_ST_CORDIC
@@ -107,6 +173,9 @@ void sinCosMultiply(float value, float angle, float* sinMulValue, float* cosMulV
 #elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_LIBM
     *sinMulValue = value * sinf(angle);
     *cosMulValue = value * cosf(angle);
+#elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
+    *sinMulValue = value * softwareSin(angle);
+    *cosMulValue = value * softwareCos(angle);
 #endif
 }
 
@@ -119,6 +188,11 @@ uint16_t phaseQ16(float y, float x)
     return angle;
 #elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_LIBM
     float angle = atan2f(y, x);
+    if(angle < 0.0f)
+        angle += TWO_PI;
+    return static_cast<uint16_t>(angle * 65536.0f / TWO_PI);
+#elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
+    float angle = softwareAtan2(y, x);
     if(angle < 0.0f)
         angle += TWO_PI;
     return static_cast<uint16_t>(angle * 65536.0f / TWO_PI);

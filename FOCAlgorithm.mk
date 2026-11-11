@@ -17,9 +17,7 @@ C_INCLUDES += \
 -I$(FOCAlgorithmDir)/Sensor
 
 CPP_SOURCES +=  \
-$(wildcard $(FOCAlgorithmDir)/Control/*.cpp) \
+$(wildcard $(FOCAlgorithmDir)/Control/ErrorHandler.cpp) \
 $(wildcard $(FOCAlgorithmDir)/Control/PID/*.cpp) \
-$(wildcard $(FOCAlgorithmDir)/Control/Interboard/*.cpp) \
-$(wildcard $(FOCAlgorithmDir)/Drivers/*.cpp) \
 $(wildcard $(FOCAlgorithmDir)/Utils/*.cpp) \
 $(wildcard $(FOCAlgorithmDir)/Sensor/*.cpp)
