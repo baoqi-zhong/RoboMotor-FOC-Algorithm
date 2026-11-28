@@ -31,15 +31,13 @@ struct MotorConfig
 
     float defaultIqLimit            = 1.0f;
     float defaultVelocityLimit      = 0.0f;
-    float openLoopRotateSpeed       = 0.0f;
-    float openLoopDragVoltage       = 0.0f;
 };
 
 struct GenericConfigStatic
 {
     /* Static Config: Used for Template instantiation */
     Sensor::EncoderConfigStatic encoderConfigStatic;
-    FOC::FOCConfigStatic focConfigStatic;
+    FOC::FocConfig focConfig;
 
     /* Dynamic Config: Used at runtime */
     Sensor::EncoderConfig encoderConfig;
@@ -76,7 +74,7 @@ public:
     void disableMotor();
 
     MotorHardware motorHardware;
-    FOC::FOC<genericConfigStatic.focConfigStatic> foc;
+    FOC::FOC foc                                    {genericConfigStatic.focConfig};
     Sensor::Encoder<genericConfigStatic.encoderConfigStatic> encoder  
                                                     {genericConfigStatic.encoderConfig};
     Sensor::ADC::ADC adc                            {genericConfigStatic.adcCalibrationData};
@@ -94,8 +92,6 @@ public:
     bool enablePositionCloseLoop                    = genericConfigStatic.motorConfig.enablePositionCloseLoop;
     float defaultIqLimit                            = genericConfigStatic.motorConfig.defaultIqLimit;
     float defaultVelocityLimit                      = genericConfigStatic.motorConfig.defaultVelocityLimit;
-    float openLoopRotateSpeed                       = genericConfigStatic.motorConfig.openLoopRotateSpeed;
-    float openLoopDragVoltage                       = genericConfigStatic.motorConfig.openLoopDragVoltage;
 
     uint8_t triggerRecover                            = 0;
 
@@ -271,18 +267,20 @@ void Motor<genericConfigStatic, MotorHardware>::run4KhzLoop()
 template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
 void Motor<genericConfigStatic, MotorHardware>::runCurrentLoop()
 {
-    foc.focInput.measuredIA = adc.analogValues.measuredIA;
-    foc.focInput.measuredIB = adc.analogValues.measuredIB;
-    foc.focInput.measuredIC = adc.analogValues.measuredIC;
-    foc.focInput.measuredVbus = adc.analogValues.Vbus;
-    /* Speed PID output plus the independently injected torque ripple. */
-    foc.focInput.targetIq = targetIq + targetIqModulation;
-    foc.focInput.targetId = targetId;
-    foc.focInput.Q16_electricAngle = encoder.Q16_electricAngle;
-    foc.focInput.RAD_electricAngularVelocity = encoder.RAD_electricAngularVelocity;
-    foc.focInput.RAD_shaftAngularVelocity = encoder.RAD_shaftAngularVelocity;
+    FOC::FOCInput& focInput = foc.getFOCInput();
+    focInput.measuredIA = adc.analogValues.measuredIA;
+    focInput.measuredIB = adc.analogValues.measuredIB;
+    focInput.measuredIC = adc.analogValues.measuredIC;
+    focInput.measuredVbus = adc.analogValues.Vbus;
 
-    foc.currentLoopUpdateMeasure();
+    /* Speed PID output plus the independently injected torque ripple. */
+    focInput.targetIq = targetIq + targetIqModulation;
+    focInput.targetId = targetId;
+    focInput.Q16_electricAngle = encoder.Q16_electricAngle;
+    focInput.RAD_electricAngularVelocity = encoder.RAD_electricAngularVelocity;
+    focInput.RAD_shaftAngularVelocity = encoder.RAD_shaftAngularVelocity;
+
+    foc.updateMeasurement();
 
     /* 只有在 Running 的情况下, 才尝试错误保护和控制 */
     if(state != MotorState::Running)
@@ -294,9 +292,9 @@ void Motor<genericConfigStatic, MotorHardware>::runCurrentLoop()
         return;
     }
 
-    foc.currentLoopCalculateOutput();
+    FOC::FOCOutput& focOutput = foc.currentLoopCalculateOutput();
 
-    motorHardware.setPWMDutyCycle(foc.focOutput.dutyA, foc.focOutput.dutyB, foc.focOutput.dutyC);
+    motorHardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
 }
 
 } // namespace Control::Motor

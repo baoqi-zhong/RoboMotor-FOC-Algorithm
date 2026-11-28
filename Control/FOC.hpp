@@ -27,7 +27,7 @@ enum class TorqueControlMode : uint8_t
     VOLTAGE_TOURQUE_CONTROL,
 };
 
-struct FOCConfigStatic
+struct FocConfig
 {
     float currentLoopFreq;                  /* 电流环频率, Hz */
     TorqueControlMode torqueControlMode;    /* 电流环控制模式 */
@@ -41,54 +41,71 @@ struct FOCConfigStatic
     PIDParameters_t IdPIDParameters;        /* d 轴电流环 PID 参数 */
 };
 
-template<FOCConfigStatic focConfigStatic>
+struct FOCInput
+{
+    float measuredIA    = 0.0f;     /* 测量的 A 相电流, A */
+    float measuredIB    = 0.0f;     /* 测量的 B 相电流, A */
+    float measuredIC    = 0.0f;     /* 测量的 C 相电流, A */
+    float measuredVbus  = 0.0f;     /* 测量的总线电压, V */
+
+    float targetIq      = 0.0f;     /* 目标的 q 轴电流, A */
+    float targetId      = 0.0f;     /* 目标的 d 轴电流, A */
+
+    uint16_t Q16_electricAngle          = 0;        /* 测量角度转换为电角度, Q16 定点数 */
+    float RAD_electricAngularVelocity   = 0.0f;     /* 测量的电机角速度, RAD/S */
+    float RAD_shaftAngularVelocity      = 0.0f;     /* 测量的输出轴角速度, RAD/S */
+};
+
+struct FOCOutput
+{
+    float dutyA         = 0.0f;     /* 输出的 A 相占空比, 0~1 */
+    float dutyB         = 0.0f;     /* 输出的 B 相占空比, 0~1 */
+    float dutyC         = 0.0f;     /* 输出的 C 相占空比, 0~1 */
+};
+
 class FOC
 {
+    FocConfig focConfig;
+
 public:
-    /* 高频跑电流环时的输入 */
-    struct FOCInput
+    explicit FOC(const FocConfig& focConfig_)
+        : focConfig(focConfig_),
+          IqPID(focConfig_.IqPIDParameters),
+          IdPID(focConfig_.IdPIDParameters)
     {
-        float measuredIA    = 0.0f;     /* 测量的 A 相电流, A */
-        float measuredIB    = 0.0f;     /* 测量的 B 相电流, A */
-        float measuredIC    = 0.0f;     /* 测量的 C 相电流, A */
-        float measuredVbus  = 0.0f;     /* 测量的总线电压, V */
+    }
 
-        float targetIq      = 0.0f;     /* 目标的 q 轴电流, A */
-        float targetId      = 0.0f;     /* 目标的 d 轴电流, A */
-
-        uint16_t Q16_electricAngle          = 0;        /* 测量角度转换为电角度, Q16 定点数 */
-        float RAD_electricAngularVelocity   = 0.0f;     /* 测量的电机角速度, RAD/S */
-        float RAD_shaftAngularVelocity      = 0.0f;     /* 测量的输出轴角速度, RAD/S */
-    };
-
-    struct FOCOutput
+    void setConfig(const FocConfig& focConfig_)
     {
-        float dutyA         = 0.0f;     /* 输出的 A 相占空比, 0~1 */
-        float dutyB         = 0.0f;     /* 输出的 B 相占空比, 0~1 */
-        float dutyC         = 0.0f;     /* 输出的 C 相占空比, 0~1 */
-    };
+        focConfig = focConfig_;
+        IqPID.setParameters(focConfig_.IqPIDParameters);
+        IdPID.setParameters(focConfig_.IdPIDParameters);
+    }
 
-    void calculatePhaseVoltage(float Ualpha, float Ubeta);
+    FOCInput& getFOCInput() { return focInput; }
+    const FOCInput& getFOCInput() const { return focInput; }
+    const FOCOutput& getFOCOutput() const { return focOutput; }
 
     /**
      * @brief 更新电流环的测量值, 方便在不使能输出的情况下查看测量值情况
      * 调用前需要外部填充 focInput
      */
-    void currentLoopUpdateMeasure();
+    void updateMeasurement();
 
     /**
      * @brief 更新电流环的输出值, 需要在使能输出的情况下调用
-     * @return 运行后会更新 focOutput
      */
-    void currentLoopCalculateOutput();
+    FOCOutput& currentLoopCalculateOutput();
+
+    Control::IncrementalPID IqPID;
+    Control::IncrementalPID IdPID;
+
+private:
+    FOCOutput& generateSVPWM(float Ualpha, float Ubeta);
 
     FOCInput focInput;
     FOCOutput focOutput;
 
-    Control::IncrementalPID IqPID   {focConfigStatic.IqPIDParameters};
-    Control::IncrementalPID IdPID   {focConfigStatic.IdPIDParameters};
-
-private:        
     float measuredIalpha            = 0.0f;
     float measuredIbeta             = 0.0f;
     float measuredIq                = 0.0f;
@@ -133,8 +150,7 @@ inline float fastInvSquareRoot(float number)
     return y;
 }
 
-template<FOCConfigStatic focConfigStatic>
-void FOC<focConfigStatic>::calculatePhaseVoltage(float Ualpha, float Ubeta)
+inline FOCOutput& FOC::generateSVPWM(float Ualpha, float Ubeta)
 {
     uint32_t sector = 0;
     float X = 0, Y = 0;
@@ -220,10 +236,11 @@ void FOC<focConfigStatic>::calculatePhaseVoltage(float Ualpha, float Ubeta)
         focOutput.dutyC = (1 + X - Y) / 2;
         break;
     }
+
+    return focOutput;
 }
 
-template<FOCConfigStatic focConfigStatic>
-void FOC<focConfigStatic>::currentLoopUpdateMeasure()
+inline void FOC::updateMeasurement()
 {
     // Clarke 变换
     // measuredIalpha = measuredIA - 0.5f * measuredIB - 0.5f * measuredIphaseC;
@@ -238,22 +255,20 @@ void FOC<focConfigStatic>::currentLoopUpdateMeasure()
     float electricAngle = q16ToRadians(focInput.Q16_electricAngle);
     float cordicOutputSinMulIalpha;
     float cordicOutputCosMulIalpha;
-    Utils::Trigonometric::sinCosMultiply(measuredIalpha / focConfigStatic.CurrentCordicBase, electricAngle, &cordicOutputSinMulIalpha, &cordicOutputCosMulIalpha);
+    Utils::Trigonometric::sinCosMultiply(measuredIalpha / focConfig.CurrentCordicBase, electricAngle, &cordicOutputSinMulIalpha, &cordicOutputCosMulIalpha);
 
     float cordicOutputSinMulIbeta;
     float cordicOutputCosMulIbeta;
-    Utils::Trigonometric::sinCosMultiply(measuredIbeta / focConfigStatic.CurrentCordicBase, electricAngle, &cordicOutputSinMulIbeta, &cordicOutputCosMulIbeta);
+    Utils::Trigonometric::sinCosMultiply(measuredIbeta / focConfig.CurrentCordicBase, electricAngle, &cordicOutputSinMulIbeta, &cordicOutputCosMulIbeta);
 
-    measuredId = (cordicOutputCosMulIalpha + cordicOutputSinMulIbeta) * focConfigStatic.CurrentCordicBase;
-    measuredIq = (-cordicOutputSinMulIalpha + cordicOutputCosMulIbeta) * focConfigStatic.CurrentCordicBase;
+    measuredId = (cordicOutputCosMulIalpha + cordicOutputSinMulIbeta) * focConfig.CurrentCordicBase;
+    measuredIq = (-cordicOutputSinMulIalpha + cordicOutputCosMulIbeta) * focConfig.CurrentCordicBase;
 }
 
-
-template<FOCConfigStatic focConfigStatic>
-void FOC<focConfigStatic>::currentLoopCalculateOutput()
+inline FOCOutput& FOC::currentLoopCalculateOutput()
 {
     float outputLimitVoltage = focInput.measuredVbus;
-    if(focConfigStatic.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
+    if(focConfig.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
     {
         // 电流 PI
         outputUq = IqPID(focInput.targetIq, measuredIq);
@@ -264,13 +279,13 @@ void FOC<focConfigStatic>::currentLoopCalculateOutput()
         float v_q_ff = (1.0f * controller->i_q_ref * R_PHASE + controller->dtheta_elec * (L_D * controller->i_d + 1.0f * WB));
         */
         // 反电动势前馈
-        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfigStatic.kv;
+        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
         // DQ 解耦前馈要滤波
         measuredIqFiltered = measuredIqLPF(measuredIq);
         measuredIdFiltered = measuredIdLPF(measuredId);
 
-        outputUqFeedForward = focConfigStatic.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfigStatic.phaseInductance + backwardEMF;
-        outputUdFeedForward = focConfigStatic.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfigStatic.phaseInductance;
+        outputUqFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
+        outputUdFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
 
         if(outputUqFeedForward > outputLimitVoltage)
             outputUqFeedForward = outputLimitVoltage;
@@ -284,7 +299,6 @@ void FOC<focConfigStatic>::currentLoopCalculateOutput()
         outputUqWithFeedForward = outputUq + outputUqFeedForward;
         outputUdWithFeedForward = outputUd + outputUdFeedForward;
 
-        // // 鎸ゅ帇闄愬箙
         // if(outputUqWithFeedForward > outputLimitVoltage)
         // {
         //     IqPID.setOutput(outputUq - (outputUqWithFeedForward - outputLimitVoltage));
@@ -309,18 +323,18 @@ void FOC<focConfigStatic>::currentLoopCalculateOutput()
         outputAngle = focInput.Q16_electricAngle;
     }
 
-    else if(focConfigStatic.torqueControlMode == TorqueControlMode::VOLTAGE_TOURQUE_CONTROL)
+    else if(focConfig.torqueControlMode == TorqueControlMode::VOLTAGE_TOURQUE_CONTROL)
     {
         // 不使用电流采样，直接使用前馈电压控制
 
         // 反电动势前馈
-        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfigStatic.kv;
+        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
         // DQ 解耦前馈要滤波
         measuredIqFiltered = measuredIqLPF(measuredIq);
         measuredIdFiltered = measuredIdLPF(measuredId);
 
-        outputUqWithFeedForward = focConfigStatic.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfigStatic.phaseInductance + backwardEMF;
-        outputUdWithFeedForward = focConfigStatic.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfigStatic.phaseInductance;
+        outputUqWithFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
+        outputUdWithFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
 
         if(outputUqWithFeedForward > outputLimitVoltage)
             outputUqWithFeedForward = outputLimitVoltage;
@@ -345,18 +359,18 @@ void FOC<focConfigStatic>::currentLoopCalculateOutput()
     // outputUalpha = outputUd * cosf(outputAngle) - outputUq * sinf(outputAngle);
     // outputUbeta = outputUd * sinf(outputAngle) + outputUq * cosf(outputAngle);
     float outputAngleRadians = q16ToRadians(outputAngle);
-    static float cordicOutputSinMulUq;
-    static float cordicOutputCosMulUq;
+    float cordicOutputSinMulUq;
+    float cordicOutputCosMulUq;
     Utils::Trigonometric::sinCosMultiply(outputUqWithFeedForward / focInput.measuredVbus, outputAngleRadians, &cordicOutputSinMulUq, &cordicOutputCosMulUq);
 
-    static float cordicOutputSinMulUd;
-    static float cordicOutputCosMulUd;
+    float cordicOutputSinMulUd;
+    float cordicOutputCosMulUd;
     Utils::Trigonometric::sinCosMultiply(outputUdWithFeedForward / focInput.measuredVbus, outputAngleRadians, &cordicOutputSinMulUd, &cordicOutputCosMulUd);
 
     outputUalpha = (cordicOutputCosMulUd - cordicOutputSinMulUq);
     outputUbeta = (cordicOutputSinMulUd + cordicOutputCosMulUq);
     
-    calculatePhaseVoltage(outputUalpha, outputUbeta);
+    return generateSVPWM(outputUalpha, outputUbeta);
 }
 } // namespace Control::FOC
 

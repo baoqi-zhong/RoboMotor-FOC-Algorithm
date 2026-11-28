@@ -120,6 +120,7 @@ void ErrorHandler::clearError()
     errorStatus.gateDriverError             = 0;
 
     overUnderVoltageDebouncer.reset();
+    overCurrentDebouncer.reset();
     currentSensorErrorDebouncer.reset();
 }
 
