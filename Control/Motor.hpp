@@ -24,7 +24,7 @@
 
 namespace Control::Motor
 {
-struct MotorConfig
+struct MotorLoopConfig
 {
     bool enableSpeedCloseLoop       = false;
     bool enablePositionCloseLoop    = false;
@@ -33,24 +33,21 @@ struct MotorConfig
     float defaultVelocityLimit      = 0.0f;
 };
 
-struct GenericConfigStatic
+struct MotorConfig
 {
-    /* Static Config: Used for Template instantiation */
     FOC::FocConfig focConfig;
 
-    /* Dynamic Config: Used at runtime */
     Sensor::EncoderConfig encoderConfig;
     Sensor::ADC::ADCCalibrationData adcCalibrationData;
     ErrorHandler::ErrorHandlerConfig errorHandlerConfig;
-    MotorConfig motorConfig;
+    MotorLoopConfig motorConfig;
 
     PIDParameters_t positionToCurrentPIDParameters;
     PIDParameters_t positionToVelocityPIDParameters;
     PIDParameters_t velocityPIDParameters;
 };
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-class Motor
+class MotorController
 {
 public:
     enum class MotorState : uint8_t
@@ -64,6 +61,22 @@ public:
         CalibratingMotor
     };
 
+    MotorController(HAL::MotorHardware& hardware_, const MotorConfig& config)
+        : hardware(hardware_),
+          foc(config.focConfig),
+          encoder(config.encoderConfig),
+          adc(config.adcCalibrationData),
+          errorHandler(config.errorHandlerConfig),
+          positionToCurrentPID(config.positionToCurrentPIDParameters),
+          positionToVelocityPID(config.positionToVelocityPIDParameters),
+          velocityPID(config.velocityPIDParameters),
+          enableSpeedCloseLoop(config.motorConfig.enableSpeedCloseLoop),
+          enablePositionCloseLoop(config.motorConfig.enablePositionCloseLoop),
+          defaultIqLimit(config.motorConfig.defaultIqLimit),
+          defaultVelocityLimit(config.motorConfig.defaultVelocityLimit)
+    {
+    }
+
     void init();
     void updateEncoder(uint16_t Q16_encoder_);
     void run1KhzLoop();
@@ -72,24 +85,24 @@ public:
 
     void disableMotor();
 
-    MotorHardware motorHardware;
-    FOC::FOC foc                                    {genericConfigStatic.focConfig};
-    Sensor::Encoder encoder                          {genericConfigStatic.encoderConfig};
-    Sensor::ADC::ADC adc                            {genericConfigStatic.adcCalibrationData};
-    ErrorHandler::ErrorHandler errorHandler         {genericConfigStatic.errorHandlerConfig};
+    HAL::MotorHardware& hardware;
+    FOC::FOC foc;
+    Sensor::Encoder encoder;
+    Sensor::ADC::ADC adc;
+    ErrorHandler::ErrorHandler errorHandler;
 
-    Control::PositionalPID positionToCurrentPID     {genericConfigStatic.positionToCurrentPIDParameters};
-    Control::PositionalPID positionToVelocityPID    {genericConfigStatic.positionToVelocityPIDParameters};
-    Control::PositionalPID velocityPID              {genericConfigStatic.velocityPIDParameters};
+    Control::PositionalPID positionToCurrentPID;
+    Control::PositionalPID positionToVelocityPID;
+    Control::PositionalPID velocityPID;
 
     uint32_t delayCounter                           = 0;    /* Delay Ticks before switching to next state */
     int32_t timeoutCounter                          = 0;    /* Timeout Ticks for each state */
     MotorState state                                = MotorState::Stop;
 
-    bool enableSpeedCloseLoop                       = genericConfigStatic.motorConfig.enableSpeedCloseLoop;
-    bool enablePositionCloseLoop                    = genericConfigStatic.motorConfig.enablePositionCloseLoop;
-    float defaultIqLimit                            = genericConfigStatic.motorConfig.defaultIqLimit;
-    float defaultVelocityLimit                      = genericConfigStatic.motorConfig.defaultVelocityLimit;
+    bool enableSpeedCloseLoop;
+    bool enablePositionCloseLoop;
+    float defaultIqLimit;
+    float defaultVelocityLimit;
 
     uint8_t triggerRecover                            = 0;
 
@@ -101,8 +114,7 @@ public:
     float targetIqModulation                        = 0.0f; /* independent Iq ripple, A */
 };
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::init()
+inline void MotorController::init()
 {
     Utils::Trigonometric::init();
     // Control::Calibrator::init();
@@ -111,21 +123,18 @@ void Motor<genericConfigStatic, MotorHardware>::init()
     triggerRecover = 1;
 }
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::updateEncoder(uint16_t Q16_encoder_)
+inline void MotorController::updateEncoder(uint16_t Q16_encoder_)
 {
     encoder.update(Q16_encoder_);
 }
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::disableMotor()
+inline void MotorController::disableMotor()
 {
-    motorHardware.disableGateDriver();
+    hardware.disableGateDriver();
     state = MotorState::Stop;
 }
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
+inline void MotorController::run1KhzLoop()
 {
     if (delayCounter > 0)
     {
@@ -141,7 +150,7 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
     /* Running 保证最低延迟和最常见情况 */
     if (state == MotorState::Running)
     {
-        if(errorHandler.checkError1KHz(adc.analogValues, motorHardware))
+        if(errorHandler.checkError1KHz(adc.analogValues, hardware))
             disableMotor();
         
         if(enablePositionCloseLoop)
@@ -172,7 +181,7 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
 
     else if (state == MotorState::Stop)
     {
-        motorHardware.disableGateDriver();
+        hardware.disableGateDriver();
         timeoutCounter = -1; /* 永不超时 */
         if (errorHandler.errorHandlerConfig.enableAutoRecovery || triggerRecover)
         {
@@ -180,7 +189,7 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
             errorHandler.clearError();
 
             adc.resetStabilityChecker();
-            motorHardware.enterCurrentCalibrationMode();
+            hardware.enterCurrentCalibrationMode();
 
             /* 在真正进入下一个状态之前延迟 200 个周期 */
             delayCounter = errorHandler.errorHandlerConfig.autoRecoveryTimeout;
@@ -193,11 +202,11 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
     {
         if(adc.checkStability())
         {
-            motorHardware.exitCurrentCalibrationMode();
+            hardware.exitCurrentCalibrationMode();
 
             /* 开 MOS 前, enable 并 Clear Fault */
-            motorHardware.setPWMDutyCycle(0.0f, 0.0f, 0.0f);
-            motorHardware.prepareGateDriver();
+            hardware.setPWMDutyCycle(0.0f, 0.0f, 0.0f);
+            hardware.prepareGateDriver();
             
             delayCounter = 10;      /* 等待 MOS 驱动初始化 */
             timeoutCounter = 500;   /* 等待 MOS 驱动初始化完毕, 最多等待 100 个周期后重试 */
@@ -214,16 +223,16 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
 
     else if (state == MotorState::GateDriverIniting)
     {
-        if(motorHardware.isGateDriverReady())
+        if(hardware.isGateDriverReady())
         {
-            motorHardware.enableLowSideMosfet();
+            hardware.enableLowSideMosfet();
             state = MotorState::ChargingBootCap;
         }
 
         /* 超时处理 */
         if (timeoutCounter == 0)
         {
-            motorHardware.disableGateDriver();
+            hardware.disableGateDriver();
             errorHandler.errorStatus.gateDriverInitTimeout = 1;
             state = MotorState::Stop;
         }
@@ -231,7 +240,7 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
 
     else if (state == MotorState::ChargingBootCap)
     {
-        motorHardware.enableHighSideMosfet();
+        hardware.enableHighSideMosfet();
 
         targetIq = 0;
         targetId = 0;
@@ -249,8 +258,7 @@ void Motor<genericConfigStatic, MotorHardware>::run1KhzLoop()
 
 }
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::run4KhzLoop()
+inline void MotorController::run4KhzLoop()
 {
     if(state != MotorState::Running)
         return;
@@ -262,8 +270,7 @@ void Motor<genericConfigStatic, MotorHardware>::run4KhzLoop()
     }
 }
 
-template<GenericConfigStatic genericConfigStatic, typename MotorHardware>
-void Motor<genericConfigStatic, MotorHardware>::runCurrentLoop()
+inline void MotorController::runCurrentLoop()
 {
     FOC::FOCInput& focInput = foc.getFOCInput();
     focInput.measuredIA = adc.analogValues.measuredIA;
@@ -292,7 +299,7 @@ void Motor<genericConfigStatic, MotorHardware>::runCurrentLoop()
 
     FOC::FOCOutput& focOutput = foc.currentLoopCalculateOutput();
 
-    motorHardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
+    hardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
 }
 
 } // namespace Control::Motor
