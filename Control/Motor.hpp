@@ -36,7 +36,6 @@ struct MotorConfig
 struct GenericConfigStatic
 {
     /* Static Config: Used for Template instantiation */
-    Sensor::EncoderConfigStatic encoderConfigStatic;
     FOC::FocConfig focConfig;
 
     /* Dynamic Config: Used at runtime */
@@ -75,8 +74,7 @@ public:
 
     MotorHardware motorHardware;
     FOC::FOC foc                                    {genericConfigStatic.focConfig};
-    Sensor::Encoder<genericConfigStatic.encoderConfigStatic> encoder  
-                                                    {genericConfigStatic.encoderConfig};
+    Sensor::Encoder encoder                          {genericConfigStatic.encoderConfig};
     Sensor::ADC::ADC adc                            {genericConfigStatic.adcCalibrationData};
     ErrorHandler::ErrorHandler errorHandler         {genericConfigStatic.errorHandlerConfig};
 

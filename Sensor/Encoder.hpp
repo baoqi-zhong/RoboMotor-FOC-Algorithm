@@ -18,15 +18,12 @@
 
 namespace Sensor
 {
-struct EncoderConfigStatic
-{
-    float updateFrequency               = 1000.0f;
-    float shaftReductionRatio           = 1.0f;
-    float electricAngleReductionRatio   = 1.0f;
-};
-
 struct EncoderConfig
 {
+    float updateFrequency           = 1000.0f;
+    float shaftReductionRatio       = 1.0f;
+    float electricAngleReductionRatio = 1.0f;
+
     uint16_t zeroOffset             = 0;
     uint8_t direction               = 1;
     int8_t compensationTable[64]    = {0};
@@ -36,20 +33,22 @@ struct EncoderConfig
     float LPFAlpha                  = 0.01f;
 };
 
-template<EncoderConfigStatic encoderConfigStatic>
 class Encoder
 {
 public:
-    Encoder(const EncoderConfig& encoderConfig_ = EncoderConfig()) : encoderConfig(encoderConfig_), encoderDifferenceLPF(encoderConfig.LPFAlpha) {}
+    explicit Encoder(const EncoderConfig& encoderConfig_ = EncoderConfig())
+        : encoderConfig(encoderConfig_),
+          encoderDifferenceLPF(encoderConfig.LPFAlpha)
+    {
+    }
     
-    int16_t getCompensation(uint16_t rawAngle);
-    uint16_t getEncoderAfterCompensation(uint16_t rawAngle);
+    int16_t getCompensation(uint16_t rawAngle) const;
+    uint16_t getEncoderAfterCompensation(uint16_t rawAngle) const;
     void init(uint16_t Q16_encoder_);
     void update(uint16_t Q16_encoder_);
     void setZeroSoftware();
 
-    EncoderConfig encoderConfig;
-    Utils::LPF encoderDifferenceLPF;
+    const EncoderConfig& getConfig() const { return encoderConfig; }
 
     uint16_t    Q16_encoder                     = 0;
 
@@ -63,6 +62,9 @@ public:
     float       RPM_shaftAngularVelocity        = 0.0f;
 
 private:
+    EncoderConfig encoderConfig;
+    Utils::LPF encoderDifferenceLPF;
+
     bool        initialized                     = false;
 
     uint16_t    Q16_lastEncoder                 = 0;
@@ -72,8 +74,7 @@ private:
     float       F16_encoderDifferenceLPF        = 0.0f;
 };
 
-template<EncoderConfigStatic encoderConfigStatic>
-int16_t Encoder<encoderConfigStatic>::getCompensation(uint16_t rawAngle)
+inline int16_t Encoder::getCompensation(uint16_t rawAngle) const
 {
     uint8_t index = rawAngle >> 10;
     uint8_t nextIndex = (index + 1) % 64;
@@ -85,8 +86,7 @@ int16_t Encoder<encoderConfigStatic>::getCompensation(uint16_t rawAngle)
     return compensation * encoderConfig.compensationGain;
 }
 
-template<EncoderConfigStatic encoderConfigStatic>
-uint16_t Encoder<encoderConfigStatic>::getEncoderAfterCompensation(uint16_t rawAngle)
+inline uint16_t Encoder::getEncoderAfterCompensation(uint16_t rawAngle) const
 {
     if(encoderConfig.enableCompensation == 0)
         return rawAngle;
@@ -94,8 +94,7 @@ uint16_t Encoder<encoderConfigStatic>::getEncoderAfterCompensation(uint16_t rawA
     return rawAngle - getCompensation(rawAngle);
 }
 
-template<EncoderConfigStatic encoderConfigStatic>
-void Encoder<encoderConfigStatic>::init(uint16_t Q16_encoder_)
+inline void Encoder::init(uint16_t Q16_encoder_)
 {
     uint16_t compensatedEncoder = getEncoderAfterCompensation(Q16_encoder_ - encoderConfig.zeroOffset);
     Q16_encoder = encoderConfig.direction ? compensatedEncoder : -compensatedEncoder;
@@ -114,8 +113,7 @@ void Encoder<encoderConfigStatic>::init(uint16_t Q16_encoder_)
     RPM_shaftAngularVelocity = 0.0f;
 }
 
-template<EncoderConfigStatic encoderConfigStatic>
-void Encoder<encoderConfigStatic>::update(uint16_t Q16_encoder_)
+inline void Encoder::update(uint16_t Q16_encoder_)
 {
     uint16_t compensatedEncoder = getEncoderAfterCompensation(Q16_encoder_ - encoderConfig.zeroOffset);
     uint16_t currentEncoder = encoderConfig.direction ? compensatedEncoder : -compensatedEncoder;
@@ -138,16 +136,16 @@ void Encoder<encoderConfigStatic>::update(uint16_t Q16_encoder_)
 
     F16_encoderDifferenceLPF = encoderDifferenceLPF(Q16_encoderDifference);
 
-    float RAD_encoderDifferenceLPFFloat = F16_encoderDifferenceLPF / 65536.0f * TWO_PI * encoderConfigStatic.updateFrequency;
-    RAD_accumulatedShaftAngle = Q16_accumulatedEncoder / 65536.0f * TWO_PI * encoderConfigStatic.shaftReductionRatio;
-    RAD_shaftAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfigStatic.shaftReductionRatio;
+    float RAD_encoderDifferenceLPFFloat = F16_encoderDifferenceLPF / 65536.0f * TWO_PI * encoderConfig.updateFrequency;
+    RAD_accumulatedShaftAngle = Q16_accumulatedEncoder / 65536.0f * TWO_PI * encoderConfig.shaftReductionRatio;
+    RAD_shaftAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfig.shaftReductionRatio;
     RPM_shaftAngularVelocity = RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO;
-    RAD_electricAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfigStatic.electricAngleReductionRatio;
+    RAD_electricAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfig.electricAngleReductionRatio;
     Q16_electricAngularVelocity = RAD_electricAngularVelocity / TWO_PI * 65536.0f;
 
-    Q16_deltaElectricAngleLPF = F16_encoderDifferenceLPF * encoderConfigStatic.electricAngleReductionRatio;
-    int32_t estimateAccumulatedEncoder = Q16_accumulatedEncoder + (int32_t)(F16_encoderDifferenceLPF * (encoderConfig.delayTime * encoderConfigStatic.updateFrequency / 1000000.0f));
-    int32_t Q16_electricAngle_ = (int32_t)((estimateAccumulatedEncoder % 65536) * encoderConfigStatic.electricAngleReductionRatio) % 65536;
+    Q16_deltaElectricAngleLPF = F16_encoderDifferenceLPF * encoderConfig.electricAngleReductionRatio;
+    int32_t estimateAccumulatedEncoder = Q16_accumulatedEncoder + (int32_t)(F16_encoderDifferenceLPF * (encoderConfig.delayTime * encoderConfig.updateFrequency / 1000000.0f));
+    int32_t Q16_electricAngle_ = (int32_t)((estimateAccumulatedEncoder % 65536) * encoderConfig.electricAngleReductionRatio) % 65536;
     if(Q16_electricAngle_ > 32767)
         Q16_electricAngle_ -= 65536;
     else if(Q16_electricAngle_ < -32768)
@@ -155,8 +153,7 @@ void Encoder<encoderConfigStatic>::update(uint16_t Q16_encoder_)
     Q16_electricAngle = Q16_electricAngle_;
 }
 
-template<EncoderConfigStatic encoderConfigStatic>
-void Encoder<encoderConfigStatic>::setZeroSoftware()
+inline void Encoder::setZeroSoftware()
 {
     Q16_accumulatedEncoder        = 0;
     Q16_electricAngle             = 0;
