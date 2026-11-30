@@ -29,9 +29,7 @@ enum class TorqueControlMode : uint8_t
 
 struct FocConfig
 {
-    float currentLoopFreq;                  /* 电流环频率, Hz */
     TorqueControlMode torqueControlMode;    /* 电流环控制模式 */
-    float CurrentCordicBase;                /* 电流环计算时的基准电流, A */
 
     float phaseResistance;                  /* 相电阻, Ohm */
     float phaseInductance;                  /* 相电感, H */
@@ -51,7 +49,7 @@ struct FOCInput
     float targetIq      = 0.0f;     /* 目标的 q 轴电流, A */
     float targetId      = 0.0f;     /* 目标的 d 轴电流, A */
 
-    uint16_t Q16_electricAngle          = 0;        /* 测量角度转换为电角度, Q16 定点数 */
+    int16_t Q16_electricAngle           = 0;        /* 测量角度转换为电角度, int16_t Q16 定点数 */
     float RAD_electricAngularVelocity   = 0.0f;     /* 测量的电机角速度, RAD/S */
     float RAD_shaftAngularVelocity      = 0.0f;     /* 测量的输出轴角速度, RAD/S */
 };
@@ -87,10 +85,12 @@ public:
     const FOCOutput& getFOCOutput() const { return focOutput; }
 
     /**
-     * @brief 更新电流环的测量值, 方便在不使能输出的情况下查看测量值情况
+     * @brief Clark, Park 正变换, 更新电流环的测量值, 方便在不使能输出的情况下查看测量值情况
      * 调用前需要外部填充 focInput
      */
-    void updateMeasurement();
+    void currentForwardTransform();
+
+    FOCOutput& voltageInverseTransform(int16_t angle, float VBus, float outputUq, float outputUd);
 
     /**
      * @brief 更新电流环的输出值, 需要在使能输出的情况下调用
@@ -101,7 +101,7 @@ public:
     Control::IncrementalPID IdPID;
 
 private:
-    FOCOutput& generateSVPWM(float Ualpha, float Ubeta);
+    FOCOutput& generateSVPWM(float Dalpha, float Dbeta);
 
     FOCInput focInput;
     FOCOutput focOutput;
@@ -124,15 +124,10 @@ private:
     float outputUd                  = 0.0f;
     float outputUqWithFeedForward   = 0.0f;
     float outputUdWithFeedForward   = 0.0f;
-    float outputUalpha              = 0.0f;
-    float outputUbeta               = 0.0f;
+    float outputDalpha              = 0.0f;
+    float outputDbeta               = 0.0f;
     int16_t outputAngle             = 0;
 };
-
-inline float q16ToRadians(uint16_t q16Angle)
-{
-    return static_cast<float>(q16Angle) * TWO_PI / 65536.0f;
-}
 
 inline float fastInvSquareRoot(float number)
 {
@@ -150,42 +145,42 @@ inline float fastInvSquareRoot(float number)
     return y;
 }
 
-inline FOCOutput& FOC::generateSVPWM(float Ualpha, float Ubeta)
+inline FOCOutput& FOC::generateSVPWM(float Dalpha, float Dbeta)
 {
     uint32_t sector = 0;
     float X = 0, Y = 0;
 
-    float scaleSquare = Ualpha * Ualpha + Ubeta * Ubeta;
+    float scaleSquare = Dalpha * Dalpha + Dbeta * Dbeta;
     if(scaleSquare > 1.0f)
     {
         float scaleRatio = fastInvSquareRoot(scaleSquare);
-        Ualpha *= scaleRatio;
-        Ubeta  *= scaleRatio;
+        Dalpha *= scaleRatio;
+        Dbeta  *= scaleRatio;
     }
 
-    Ualpha *= SQRT3_OVER_2;
-    Ubeta *= SQRT3_OVER_2;
+    Dalpha *= SQRT3_OVER_2;
+    Dbeta *= SQRT3_OVER_2;
     
-    float BETA_MUL_2_OVER_SQRT3 =                            Ubeta * TWO_OVER_SQRT3;
-    float ALPHA_PLUS_BETA_MUL_1_OVER_SQRT3 =        Ualpha + Ubeta * ONE_OVER_SQRT3;
-    float MINUS_ALPHA_PLUS_BETA_MUL_1_OVER_SQRT3 =- Ualpha + Ubeta * ONE_OVER_SQRT3;
+    float BETA_MUL_2_OVER_SQRT3 =                            Dbeta * TWO_OVER_SQRT3;
+    float ALPHA_PLUS_BETA_MUL_1_OVER_SQRT3 =        Dalpha + Dbeta * ONE_OVER_SQRT3;
+    float MINUS_ALPHA_PLUS_BETA_MUL_1_OVER_SQRT3 =- Dalpha + Dbeta * ONE_OVER_SQRT3;
     
-    if(Ubeta >= 0.0f)
+    if(Dbeta >= 0.0f)
     {
-        // 1, 2, 3 璞￠檺
-        if(Ubeta * ONE_OVER_SQRT3 < Ualpha)
+        // 1, 2, 3 扇区
+        if(Dbeta * ONE_OVER_SQRT3 < Dalpha)
             sector = 1;
-        else if (-Ubeta * ONE_OVER_SQRT3 < Ualpha)
+        else if (-Dbeta * ONE_OVER_SQRT3 < Dalpha)
             sector = 2;
         else
             sector = 3;
     }
     else
     {
-        // 4, 5, 6 璞￠檺
-        if(Ubeta * ONE_OVER_SQRT3 > Ualpha)
+        // 4, 5, 6 扇区
+        if(Dbeta * ONE_OVER_SQRT3 > Dalpha)
             sector = 4;
-        else if (-Ubeta * ONE_OVER_SQRT3 > Ualpha)
+        else if (-Dbeta * ONE_OVER_SQRT3 > Dalpha)
             sector = 5;
         else
             sector = 6;
@@ -240,7 +235,8 @@ inline FOCOutput& FOC::generateSVPWM(float Ualpha, float Ubeta)
     return focOutput;
 }
 
-inline void FOC::updateMeasurement()
+static float fuck[2] = {0.0f, 0.0f};
+inline void FOC::currentForwardTransform()
 {
     // Clarke 变换
     // measuredIalpha = measuredIA - 0.5f * measuredIB - 0.5f * measuredIphaseC;
@@ -252,125 +248,116 @@ inline void FOC::updateMeasurement()
     // Park 变换
     // measuredId = measuredIalpha * cosf(realAngle) + measuredIbeta * sinf(realAngle);
     // measuredIq = measuredIalpha * sinf(realAngle) - measuredIbeta * cosf(realAngle);
-    float electricAngle = q16ToRadians(focInput.Q16_electricAngle);
-    float cordicOutputSinMulIalpha;
-    float cordicOutputCosMulIalpha;
-    Utils::Trigonometric::sinCosMultiply(measuredIalpha / focConfig.CurrentCordicBase, electricAngle, &cordicOutputSinMulIalpha, &cordicOutputCosMulIalpha);
+    float cordicOutputSin;
+    float cordicOutputCos;
+    Utils::Trigonometric::sinCos(focInput.Q16_electricAngle, &cordicOutputSin, &cordicOutputCos);
+    fuck[0] = cordicOutputSin;
+    fuck[1] = cordicOutputCos;
 
-    float cordicOutputSinMulIbeta;
-    float cordicOutputCosMulIbeta;
-    Utils::Trigonometric::sinCosMultiply(measuredIbeta / focConfig.CurrentCordicBase, electricAngle, &cordicOutputSinMulIbeta, &cordicOutputCosMulIbeta);
-
-    measuredId = (cordicOutputCosMulIalpha + cordicOutputSinMulIbeta) * focConfig.CurrentCordicBase;
-    measuredIq = (-cordicOutputSinMulIalpha + cordicOutputCosMulIbeta) * focConfig.CurrentCordicBase;
+    measuredId = cordicOutputCos * measuredIalpha + cordicOutputSin * measuredIbeta;
+    measuredIq = -cordicOutputSin * measuredIalpha + cordicOutputCos * measuredIbeta;
 }
 
+inline FOCOutput& FOC::voltageInverseTransform(int16_t angle, float VBus, float outputUq, float outputUd)
+{
+    // Inverse Park Transform
+    // outputUalpha = outputUd * cosf(angle) - outputUq * sinf(angle);
+    // outputUbeta = outputUd * sinf(angle) + outputUq * cosf(angle);
+    // outputDalpha = outputUalpha / measuredVbus;
+    // outputDalpha = outputUalpha / measuredVbus;
+
+    if (VBus <= 1e-3f)
+    {
+        outputDalpha = 0.0f;
+        outputDbeta = 0.0f;
+        return generateSVPWM(outputDalpha, outputDbeta);
+    }
+
+    float cordicOutputSin;
+    float cordicOutputCos;
+    Utils::Trigonometric::sinCos(angle, &cordicOutputSin, &cordicOutputCos);
+
+    float invVbus = 1.0f / VBus;
+    outputDalpha = (cordicOutputCos * outputUd - cordicOutputSin * outputUq) * invVbus;
+    outputDbeta = (cordicOutputSin * outputUd + cordicOutputCos * outputUq) * invVbus;
+    
+    return generateSVPWM(outputDalpha, outputDbeta);
+}
+
+static int16_t openloopAngle = 0;
 inline FOCOutput& FOC::currentLoopCalculateOutput()
 {
     float outputLimitVoltage = focInput.measuredVbus;
+
+    /*
+    float v_d_ff = (1.0f * controller->i_d_ref * R_PHASE - controller->dtheta_elec * L_Q * controller->i_q); // feed-forward voltages
+    float v_q_ff = (1.0f * controller->i_q_ref * R_PHASE + controller->dtheta_elec * (L_D * controller->i_d + 1.0f * WB));
+    */
+    // 反电动势前馈
+    if (focConfig.kv <= 1e-3f)
+        backwardEMF = 0.0f;
+    else
+        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
+    // DQ 解耦前馈要滤波
+    measuredIqFiltered = measuredIqLPF(measuredIq);
+    measuredIdFiltered = measuredIdLPF(measuredId);
+
+    outputUqFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
+    outputUdFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
+
     if(focConfig.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
     {
         // 电流 PI
         outputUq = IqPID(focInput.targetIq, measuredIq);
         outputUd = IdPID(focInput.targetId, measuredId);
 
-        /*
-        float v_d_ff = (1.0f * controller->i_d_ref * R_PHASE - controller->dtheta_elec * L_Q * controller->i_q); // feed-forward voltages
-        float v_q_ff = (1.0f * controller->i_q_ref * R_PHASE + controller->dtheta_elec * (L_D * controller->i_d + 1.0f * WB));
-        */
-        // 反电动势前馈
-        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
-        // DQ 解耦前馈要滤波
-        measuredIqFiltered = measuredIqLPF(measuredIq);
-        measuredIdFiltered = measuredIdLPF(measuredId);
-
-        outputUqFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
-        outputUdFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
-
-        if(outputUqFeedForward > outputLimitVoltage)
-            outputUqFeedForward = outputLimitVoltage;
-        else if(outputUqFeedForward < -outputLimitVoltage)
-            outputUqFeedForward = -outputLimitVoltage;
-        if(outputUdFeedForward > outputLimitVoltage)
-            outputUdFeedForward = outputLimitVoltage;
-        else if(outputUdFeedForward < -outputLimitVoltage)
-            outputUdFeedForward = -outputLimitVoltage;
-
         outputUqWithFeedForward = outputUq + outputUqFeedForward;
         outputUdWithFeedForward = outputUd + outputUdFeedForward;
 
-        // if(outputUqWithFeedForward > outputLimitVoltage)
-        // {
-        //     IqPID.setOutput(outputUq - (outputUqWithFeedForward - outputLimitVoltage));
-        //     outputUqWithFeedForward = outputLimitVoltage;
-        // }
-        // else if(outputUqWithFeedForward < -outputLimitVoltage)
-        // {
-        //     IqPID.setOutput(outputUq - (outputUqWithFeedForward + outputLimitVoltage));
-        //     outputUqWithFeedForward = -outputLimitVoltage;
-        // }
+        if(outputUqWithFeedForward > outputLimitVoltage)
+        {
+            IqPID.setOutput(outputUq - (outputUqWithFeedForward - outputLimitVoltage));
+            outputUqWithFeedForward = outputLimitVoltage;
+        }
+        else if(outputUqWithFeedForward < -outputLimitVoltage)
+        {
+            IqPID.setOutput(outputUq - (outputUqWithFeedForward + outputLimitVoltage));
+            outputUqWithFeedForward = -outputLimitVoltage;
+        }
         
-        // if(outputUdWithFeedForward > outputLimitVoltage)
-        // {
-        //     IdPID.setOutput(outputUd - (outputUdWithFeedForward - outputLimitVoltage));
-        //     outputUdWithFeedForward = outputLimitVoltage;
-        // }
-        // else if(outputUdWithFeedForward < -outputLimitVoltage)
-        // {
-        //     IdPID.setOutput(outputUd - (outputUdWithFeedForward + outputLimitVoltage));
-        //     outputUdWithFeedForward = -outputLimitVoltage;
-        // }
-        outputAngle = focInput.Q16_electricAngle;
+        if(outputUdWithFeedForward > outputLimitVoltage)
+        {
+            IdPID.setOutput(outputUd - (outputUdWithFeedForward - outputLimitVoltage));
+            outputUdWithFeedForward = outputLimitVoltage;
+        }
+        else if(outputUdWithFeedForward < -outputLimitVoltage)
+        {
+            IdPID.setOutput(outputUd - (outputUdWithFeedForward + outputLimitVoltage));
+            outputUdWithFeedForward = -outputLimitVoltage;
+        }
     }
-
-    else if(focConfig.torqueControlMode == TorqueControlMode::VOLTAGE_TOURQUE_CONTROL)
+    else
     {
         // 不使用电流采样，直接使用前馈电压控制
+        outputUq = 0.0f;
+        outputUd = 0.0f;
 
-        // 反电动势前馈
-        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
-        // DQ 解耦前馈要滤波
-        measuredIqFiltered = measuredIqLPF(measuredIq);
-        measuredIdFiltered = measuredIdLPF(measuredId);
+        outputUqWithFeedForward = outputUqFeedForward;
+        outputUdWithFeedForward = outputUdFeedForward;
 
-        outputUqWithFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
-        outputUdWithFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
-
-        if(outputUqWithFeedForward > outputLimitVoltage)
-            outputUqWithFeedForward = outputLimitVoltage;
-        else if(outputUqWithFeedForward < -outputLimitVoltage)
-            outputUqWithFeedForward = -outputLimitVoltage;
-        if(outputUdWithFeedForward > outputLimitVoltage)
-            outputUdWithFeedForward = outputLimitVoltage;
-        else if(outputUdWithFeedForward < -outputLimitVoltage)
-            outputUdWithFeedForward = -outputLimitVoltage;
-
-        outputAngle = focInput.Q16_electricAngle;
+        outputUqWithFeedForward = CLAMP(outputUqWithFeedForward, -outputLimitVoltage, outputLimitVoltage);
+        outputUdWithFeedForward = CLAMP(outputUdWithFeedForward, -outputLimitVoltage, outputLimitVoltage);
     }
 
-    outputUqWithFeedForward = CLAMP(outputUqWithFeedForward, -outputLimitVoltage, outputLimitVoltage);
-    outputUdWithFeedForward = CLAMP(outputUdWithFeedForward, -outputLimitVoltage, outputLimitVoltage);
+    outputAngle = focInput.Q16_electricAngle;
 
-    // Circular Limitation. 防止 Uq Ud 过大，超出 PWM 可以提供的电压
     // 电角度补偿：因为会先写入 shadow register，PWM 结果真正生效是在 1.5 周期之后，所以此处需要补偿 1.5 周期
     // outputAngle += (int16_t)(focInput.Q16_deltaElectricAngleLPF * 1.5f);
 
-    // Inverse Park Transform
-    // outputUalpha = outputUd * cosf(outputAngle) - outputUq * sinf(outputAngle);
-    // outputUbeta = outputUd * sinf(outputAngle) + outputUq * cosf(outputAngle);
-    float outputAngleRadians = q16ToRadians(outputAngle);
-    float cordicOutputSinMulUq;
-    float cordicOutputCosMulUq;
-    Utils::Trigonometric::sinCosMultiply(outputUqWithFeedForward / focInput.measuredVbus, outputAngleRadians, &cordicOutputSinMulUq, &cordicOutputCosMulUq);
+    openloopAngle += 1;
+    return voltageInverseTransform(openloopAngle, focInput.measuredVbus, 0.0f, 2.0f);
 
-    float cordicOutputSinMulUd;
-    float cordicOutputCosMulUd;
-    Utils::Trigonometric::sinCosMultiply(outputUdWithFeedForward / focInput.measuredVbus, outputAngleRadians, &cordicOutputSinMulUd, &cordicOutputCosMulUd);
-
-    outputUalpha = (cordicOutputCosMulUd - cordicOutputSinMulUq);
-    outputUbeta = (cordicOutputSinMulUd + cordicOutputCosMulUq);
-    
-    return generateSVPWM(outputUalpha, outputUbeta);
+    // return voltageInverseTransform(outputAngle, focInput.measuredVbus, outputUqWithFeedForward, outputUdWithFeedForward);
 }
 } // namespace Control::FOC
 

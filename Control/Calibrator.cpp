@@ -150,7 +150,7 @@ void openLoopMoveTo(int32_t angle, float voltage)
 
     static float cordicOutputSinMulUd;
     static float cordicOutputCosMulUd;
-    Utils::Trigonometric::sinCosMultiply(voltage / 24.0f, static_cast<float>(angle) * TWO_PI / 65536.0f, &cordicOutputSinMulUd, &cordicOutputCosMulUd);
+    Utils::Trigonometric::sinCosMultiply(voltage / 24.0f, static_cast<int16_t>(angle), &cordicOutputSinMulUd, &cordicOutputCosMulUd);
     
     Control::FOC::outputUalpha = cordicOutputCosMulUd;
     Control::FOC::outputUbeta  = cordicOutputSinMulUd;

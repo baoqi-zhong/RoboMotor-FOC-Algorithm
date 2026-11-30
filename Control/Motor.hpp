@@ -78,10 +78,9 @@ public:
     }
 
     void init();
-    void updateEncoder(uint16_t Q16_encoder_);
     void run1KhzLoop();
     void run4KhzLoop();
-    void runCurrentLoop();
+    void currentLoopCalculateOutput();
 
     void disableMotor();
 
@@ -121,11 +120,6 @@ inline void MotorController::init()
     // Control::InterBoard::init();
 
     triggerRecover = 1;
-}
-
-inline void MotorController::updateEncoder(uint16_t Q16_encoder_)
-{
-    encoder.update(Q16_encoder_);
 }
 
 inline void MotorController::disableMotor()
@@ -270,7 +264,7 @@ inline void MotorController::run4KhzLoop()
     }
 }
 
-inline void MotorController::runCurrentLoop()
+inline void MotorController::currentLoopCalculateOutput()
 {
     FOC::FOCInput& focInput = foc.getFOCInput();
     focInput.measuredIA = adc.analogValues.measuredIA;
@@ -285,7 +279,7 @@ inline void MotorController::runCurrentLoop()
     focInput.RAD_electricAngularVelocity = encoder.RAD_electricAngularVelocity;
     focInput.RAD_shaftAngularVelocity = encoder.RAD_shaftAngularVelocity;
 
-    foc.updateMeasurement();
+    foc.currentForwardTransform();
 
     /* 只有在 Running 的情况下, 才尝试错误保护和控制 */
     if(state != MotorState::Running)
