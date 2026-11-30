@@ -24,6 +24,10 @@
 
 namespace Control::Motor
 {
+/* 电机控制模式, 需要由 Calibrator 自主控制. 
+在扭矩闭环下, 外环可选是否打开速度环和位置环
+在开环转动模式下,  */
+
 struct MotorLoopConfig
 {
     bool enableSpeedCloseLoop       = false;
@@ -80,7 +84,7 @@ public:
     void init();
     void run1KhzLoop();
     void run4KhzLoop();
-    void currentLoopCalculateOutput();
+    void runHighFreqLoop();
 
     void disableMotor();
 
@@ -264,7 +268,7 @@ inline void MotorController::run4KhzLoop()
     }
 }
 
-inline void MotorController::currentLoopCalculateOutput()
+inline void MotorController::runHighFreqLoop()
 {
     FOC::FOCInput& focInput = foc.getFOCInput();
     focInput.measuredIA = adc.analogValues.measuredIA;
@@ -291,7 +295,7 @@ inline void MotorController::currentLoopCalculateOutput()
         return;
     }
 
-    FOC::FOCOutput& focOutput = foc.currentLoopCalculateOutput();
+    FOC::FOCOutput& focOutput = foc.runHighFreqLoop();
 
     hardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
 }

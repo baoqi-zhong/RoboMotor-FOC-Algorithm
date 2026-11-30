@@ -15,7 +15,48 @@
 
 namespace Sensor::SinCosEncoder
 {
+struct SinCosEncoderCalibrationData
+{
+    float rawAOffset = 0.0f;
+    float rawBOffset = 0.0f;
 
-uint16_t update(float a, float b);
+    /*
+     * Row-major inverse gain matrix:
+     *
+     * A_cal = inverseGain[0] * (rawA - rawAOffset)
+     *       + inverseGain[1] * (rawB - rawBOffset)
+     * B_cal = inverseGain[2] * (rawA - rawAOffset)
+     *       + inverseGain[3] * (rawB - rawBOffset)
+     */
+    float inverseGain[4] =
+    {
+        1.0f, 0.0f,
+        0.0f, 1.0f,
+    };
+};
+
+class SinCosEncoder
+{
+public:
+    void setCalibrationData(const SinCosEncoderCalibrationData& calibrationData_)
+    {
+        calibrationData = calibrationData_;
+        lastAngle = 0;
+    }
+
+    /**
+     * @brief Calculate an unsigned Q16 angle from two raw Hall ADC values.
+     *
+     * q_meas = atan2(B_cal, A_cal)
+     *
+     * If both calibrated channels are exactly zero, the previous angle is
+     * returned until a valid signal is available.
+     */
+    uint16_t update(uint16_t rawA, uint16_t rawB);
+
+private:
+    SinCosEncoderCalibrationData calibrationData = {};
+    uint16_t lastAngle = 0;
+};
 
 } // namespace Sensor::SinCosEncoder

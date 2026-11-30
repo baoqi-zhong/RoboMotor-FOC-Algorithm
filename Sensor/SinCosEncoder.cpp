@@ -12,14 +12,29 @@
 #include "SinCosEncoder.hpp"
 
 #include "Trigonometric.hpp"
-#include "Math.hpp"
 
 namespace Sensor::SinCosEncoder
 {
 
-uint16_t update(float a, float b)
+uint16_t SinCosEncoder::update(uint16_t rawA, uint16_t rawB)
 {
-    return Utils::Trigonometric::phaseQ16(b, a);
+    const float centeredA =
+        static_cast<float>(rawA) - calibrationData.rawAOffset;
+    const float centeredB =
+        static_cast<float>(rawB) - calibrationData.rawBOffset;
+
+    const float calibratedA =
+        calibrationData.inverseGain[0] * centeredA
+      + calibrationData.inverseGain[1] * centeredB;
+    const float calibratedB =
+        calibrationData.inverseGain[2] * centeredA
+      + calibrationData.inverseGain[3] * centeredB;
+
+    if(calibratedA == 0.0f && calibratedB == 0.0f)
+        return lastAngle;
+
+    lastAngle = Utils::Trigonometric::phaseQ16(calibratedB, calibratedA);
+    return lastAngle;
 }
 
 } // namespace Sensor::SinCosEncoder

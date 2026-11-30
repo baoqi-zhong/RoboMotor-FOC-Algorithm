@@ -29,8 +29,6 @@ enum class TorqueControlMode : uint8_t
 
 struct FocConfig
 {
-    TorqueControlMode torqueControlMode;    /* 电流环控制模式 */
-
     float phaseResistance;                  /* 相电阻, Ohm */
     float phaseInductance;                  /* 相电感, H */
     float kv;                               /* 电机速度常数, RPM/V */
@@ -41,13 +39,15 @@ struct FocConfig
 
 struct FOCInput
 {
-    float measuredIA    = 0.0f;     /* 测量的 A 相电流, A */
-    float measuredIB    = 0.0f;     /* 测量的 B 相电流, A */
-    float measuredIC    = 0.0f;     /* 测量的 C 相电流, A */
-    float measuredVbus  = 0.0f;     /* 测量的总线电压, V */
+    TorqueControlMode torqueControlMode;    /* 电流环控制模式 */
 
-    float targetIq      = 0.0f;     /* 目标的 q 轴电流, A */
-    float targetId      = 0.0f;     /* 目标的 d 轴电流, A */
+    float measuredIA    = 0.0f;             /* 测量的 A 相电流, A */
+    float measuredIB    = 0.0f;             /* 测量的 B 相电流, A */
+    float measuredIC    = 0.0f;             /* 测量的 C 相电流, A */
+    float measuredVbus  = 0.0f;             /* 测量的总线电压, V */
+
+    float targetIq      = 0.0f;             /* 目标的 q 轴电流, A */
+    float targetId      = 0.0f;             /* 目标的 d 轴电流, A */
 
     int16_t Q16_electricAngle           = 0;        /* 测量角度转换为电角度, int16_t Q16 定点数 */
     float RAD_electricAngularVelocity   = 0.0f;     /* 测量的电机角速度, RAD/S */
@@ -95,7 +95,7 @@ public:
     /**
      * @brief 更新电流环的输出值, 需要在使能输出的情况下调用
      */
-    FOCOutput& currentLoopCalculateOutput();
+    FOCOutput& runHighFreqLoop();
 
     Control::IncrementalPID IqPID;
     Control::IncrementalPID IdPID;
@@ -285,7 +285,7 @@ inline FOCOutput& FOC::voltageInverseTransform(int16_t angle, float VBus, float 
 }
 
 static int16_t openloopAngle = 0;
-inline FOCOutput& FOC::currentLoopCalculateOutput()
+inline FOCOutput& FOC::runHighFreqLoop()
 {
     float outputLimitVoltage = focInput.measuredVbus;
 
@@ -305,7 +305,7 @@ inline FOCOutput& FOC::currentLoopCalculateOutput()
     outputUqFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
     outputUdFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
 
-    if(focConfig.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
+    if(focInput.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
     {
         // 电流 PI
         outputUq = IqPID(focInput.targetIq, measuredIq);
@@ -354,10 +354,7 @@ inline FOCOutput& FOC::currentLoopCalculateOutput()
     // 电角度补偿：因为会先写入 shadow register，PWM 结果真正生效是在 1.5 周期之后，所以此处需要补偿 1.5 周期
     // outputAngle += (int16_t)(focInput.Q16_deltaElectricAngleLPF * 1.5f);
 
-    openloopAngle += 1;
-    return voltageInverseTransform(openloopAngle, focInput.measuredVbus, 0.0f, 2.0f);
-
-    // return voltageInverseTransform(outputAngle, focInput.measuredVbus, outputUqWithFeedForward, outputUdWithFeedForward);
+    return voltageInverseTransform(outputAngle, focInput.measuredVbus, outputUqWithFeedForward, outputUdWithFeedForward);
 }
 } // namespace Control::FOC
 
