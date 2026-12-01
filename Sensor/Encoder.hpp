@@ -27,8 +27,7 @@ struct EncoderConfig
     uint16_t electricAngleZeroOffset    = 0;        /* 电角度坐标系下, 零点偏移 */
 
     float shaftReductionRatio           = 1.0f;     /* 编码器一圈, 输出轴多少圈 */
-    uint16_t sharftAngleZeroOffset    = 0;        /* 电角度坐标系下, 零点偏移 */
-
+    float sharftAngleZeroOffset         = 0.0f;     /* 输出轴 Q16 坐标系零点偏移 */
 
     int8_t compensationTable[64]    = {0};
     float compensationGain          = 1.0f;
@@ -46,7 +45,12 @@ public:
     }
     
     void update(uint16_t Q16_encoder_);
+
+    /* Capture the current position as both the electrical and output-shaft zero. */
     void setZeroSoftware();
+
+    /* Offsets use Q16 electrical angle and Q16 output-shaft position respectively. */
+    void setZeroOffsets(uint16_t electricAngleZeroOffset_, float shaftAngleZeroOffsetQ16_);
 
     const EncoderConfig& getConfig() const { return encoderConfig; }
 
@@ -54,7 +58,7 @@ public:
     uint16_t    Q16_encoder                     = 0;        /* 经过校准补偿的编码器值 */
 
     uint16_t    Q16_electricAngle               = 0;
-    int16_t     Q16_deltaElectricAngleLPF       = 0;
+    int32_t     Q16_deltaElectricAngleLPF       = 0;
     int32_t     Q16_electricAngularVelocity     = 0;
     float       RAD_electricAngularVelocity     = 0.0f;
 
@@ -64,6 +68,7 @@ public:
 
 private:
     int16_t getCompensation(uint16_t rawAngle) const;
+    void updateDerivedOutputs();
 
     EncoderConfig encoderConfig;
     Utils::LPF encoderDifferenceLPF;
@@ -89,19 +94,30 @@ inline int16_t Encoder::getCompensation(uint16_t rawAngle) const
     return compensation * encoderConfig.compensationGain;
 }
 
+inline void Encoder::updateDerivedOutputs()
+{
+    constexpr float Q16_TO_RAD = TWO_PI / 65536.0f;
+    const float filteredVelocityScale = F16_encoderDifferenceLPF * Q16_TO_RAD * encoderConfig.updateFrequency;
+
+    const int32_t electricAngle = static_cast<int32_t>(Q16_encoder) * encoderConfig.electricAngleReductionRatio - encoderConfig.electricAngleZeroOffset;
+    Q16_electricAngle = static_cast<uint16_t>(electricAngle);
+
+    RAD_electricAngularVelocity = filteredVelocityScale * encoderConfig.electricAngleReductionRatio;
+    Q16_electricAngularVelocity = static_cast<int32_t>(F16_encoderDifferenceLPF * encoderConfig.updateFrequency * encoderConfig.electricAngleReductionRatio);
+    Q16_deltaElectricAngleLPF = static_cast<int32_t>(F16_encoderDifferenceLPF * encoderConfig.electricAngleReductionRatio);
+
+    const float outputPositionQ16 = Q16_accumulatedEncoder * encoderConfig.shaftReductionRatio - encoderConfig.sharftAngleZeroOffset;
+    RAD_accumulatedShaftAngle = outputPositionQ16 * Q16_TO_RAD;
+    RAD_shaftAngularVelocity = filteredVelocityScale * encoderConfig.shaftReductionRatio;
+    RPM_shaftAngularVelocity = RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO;
+}
+
 inline void Encoder::update(uint16_t Q16_rawEncoder_)
 {
     Q16_rawEncoder = Q16_rawEncoder_;
     uint16_t encoder = Q16_rawEncoder;
-    if (encoderConfig.electricAngleDirectionReverse)
-    {
-        encoder = - encoder;
-    }
-
-    if(encoderConfig.enableCompensation)
-    {
-        encoder = encoder - getCompensation(encoder);
-    }
+    if(encoderConfig.electricAngleDirectionReverse) encoder = -encoder;
+    if(encoderConfig.enableCompensation) encoder = encoder - getCompensation(encoder);
 
     if(!initialized)
     {
@@ -109,40 +125,35 @@ inline void Encoder::update(uint16_t Q16_rawEncoder_)
         Q16_lastEncoder = encoder;
         Q16_accumulatedEncoder = encoder;
         initialized = true;
-        return;
+    }
+    else
+    {
+        Q16_lastEncoder = Q16_encoder;
+        Q16_encoder = encoder;
     }
 
-    Q16_lastEncoder = Q16_encoder;
-    Q16_encoder = encoder;
-
-    Q16_encoderDifference = Q16_encoder - Q16_lastEncoder;
+    Q16_encoderDifference = static_cast<int16_t>(Q16_encoder - Q16_lastEncoder);
     Q16_accumulatedEncoder += Q16_encoderDifference;
     F16_encoderDifferenceLPF = encoderDifferenceLPF(Q16_encoderDifference);
 
     /* 电角度 */
-    Q16_electricAngle = (Q16_accumulatedEncoder % 65536) * encoderConfig.electricAngleReductionRatio - encoderConfig.electricAngleZeroOffset;
-
-    // float RAD_encoderDifferenceLPFFloat = F16_encoderDifferenceLPF / 65536.0f * TWO_PI * encoderConfig.updateFrequency;
-    // RAD_accumulatedShaftAngle = Q16_accumulatedEncoder / 65536.0f * TWO_PI * encoderConfig.shaftReductionRatio;
-    // RAD_shaftAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfig.shaftReductionRatio;
-    // RPM_shaftAngularVelocity = RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO;
-    // RAD_electricAngularVelocity = RAD_encoderDifferenceLPFFloat * encoderConfig.electricAngleReductionRatio;
-    // Q16_electricAngularVelocity = RAD_electricAngularVelocity / TWO_PI * 65536.0f;
-
+    updateDerivedOutputs();
 }
 
 inline void Encoder::setZeroSoftware()
 {
-    Q16_accumulatedEncoder        = 0;
-    Q16_electricAngle             = 0;
-    F16_encoderDifferenceLPF      = 0.0f;
-    Q16_encoderDifference         = 0;
-    Q16_deltaElectricAngleLPF     = 0;
-    Q16_electricAngularVelocity   = 0;
-    RAD_electricAngularVelocity   = 0.0f;
-    RAD_accumulatedShaftAngle     = 0.0f;
-    RAD_shaftAngularVelocity      = 0.0f;
-    RPM_shaftAngularVelocity      = 0.0f;
+    if(!initialized) return;
+
+    const uint16_t electricAngleZeroOffset = static_cast<uint16_t>(
+        static_cast<int32_t>(Q16_encoder) * encoderConfig.electricAngleReductionRatio);
+    const float shaftAngleZeroOffsetQ16 = Q16_accumulatedEncoder * encoderConfig.shaftReductionRatio;
+    setZeroOffsets(electricAngleZeroOffset, shaftAngleZeroOffsetQ16);
 }
 
+inline void Encoder::setZeroOffsets(uint16_t electricAngleZeroOffset_, float shaftAngleZeroOffsetQ16_)
+{
+    encoderConfig.electricAngleZeroOffset = electricAngleZeroOffset_;
+    encoderConfig.sharftAngleZeroOffset = shaftAngleZeroOffsetQ16_;
+    updateDerivedOutputs();
+}
 } // namespace Sensor

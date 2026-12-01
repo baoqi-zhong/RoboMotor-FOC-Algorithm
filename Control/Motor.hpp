@@ -20,35 +20,16 @@
 #include "FOC.hpp"
 #include "Math.hpp"
 #include "MotorHardware.hpp"
-#include "PositionalPID.hpp"
+#include "MotionController.hpp"
 
 namespace Control::Motor
 {
-/* 电机控制模式, 需要由 Calibrator 自主控制. 
-在扭矩闭环下, 外环可选是否打开速度环和位置环
-在开环转动模式下,  */
-
-struct MotorLoopConfig
-{
-    bool enableSpeedCloseLoop       = false;
-    bool enablePositionCloseLoop    = false;
-
-    float defaultIqLimit            = 1.0f;
-    float defaultVelocityLimit      = 0.0f;
-};
-
 struct MotorConfig
 {
-    FOC::FocConfig focConfig;
-
     Sensor::EncoderConfig encoderConfig;
     Sensor::ADC::ADCCalibrationData adcCalibrationData;
     ErrorHandler::ErrorHandlerConfig errorHandlerConfig;
-    MotorLoopConfig motorConfig;
-
-    PIDParameters_t positionToCurrentPIDParameters;
-    PIDParameters_t positionToVelocityPIDParameters;
-    PIDParameters_t velocityPIDParameters;
+    MotionController::MotionControllerConfig motionControllerConfig;
 };
 
 class MotorController
@@ -60,28 +41,23 @@ public:
         ADCCalibrating,     /* 等待电压电流稳定与 ADC 校准成功 */
         GateDriverIniting,  /* 等待 MOS 驱动初始化完毕 */
         ChargingBootCap,    /* 给 BootCap 电容充电 */
-        Running,
-
-        CalibratingMotor
+        Running,            /* 在任意一种 Motion Control 的模式内 */
     };
 
     MotorController(HAL::MotorHardware& hardware_, const MotorConfig& config)
         : hardware(hardware_),
-          foc(config.focConfig),
           encoder(config.encoderConfig),
           adc(config.adcCalibrationData),
           errorHandler(config.errorHandlerConfig),
-          positionToCurrentPID(config.positionToCurrentPIDParameters),
-          positionToVelocityPID(config.positionToVelocityPIDParameters),
-          velocityPID(config.velocityPIDParameters),
-          enableSpeedCloseLoop(config.motorConfig.enableSpeedCloseLoop),
-          enablePositionCloseLoop(config.motorConfig.enablePositionCloseLoop),
-          defaultIqLimit(config.motorConfig.defaultIqLimit),
-          defaultVelocityLimit(config.motorConfig.defaultVelocityLimit)
+          motionController(
+              config.motionControllerConfig,
+              encoder,
+              adc)
     {
     }
 
     void init();
+
     void run1KhzLoop();
     void run4KhzLoop();
     void runHighFreqLoop();
@@ -89,32 +65,16 @@ public:
     void disableMotor();
 
     HAL::MotorHardware& hardware;
-    FOC::FOC foc;
     Sensor::Encoder encoder;
     Sensor::ADC::ADC adc;
     ErrorHandler::ErrorHandler errorHandler;
 
-    Control::PositionalPID positionToCurrentPID;
-    Control::PositionalPID positionToVelocityPID;
-    Control::PositionalPID velocityPID;
+    Control::MotionController::MotionController motionController;
 
     uint32_t delayCounter                           = 0;    /* Delay Ticks before switching to next state */
     int32_t timeoutCounter                          = 0;    /* Timeout Ticks for each state */
     MotorState state                                = MotorState::Stop;
-
-    bool enableSpeedCloseLoop;
-    bool enablePositionCloseLoop;
-    float defaultIqLimit;
-    float defaultVelocityLimit;
-
-    uint8_t triggerRecover                            = 0;
-
-    float targetIq                                  = 0.0f;
-    float targetId                                  = 0.0f;
-    float targetVelocity                            = 0.0f;
-    float targetPosition                            = 0.0f;
-
-    float targetIqModulation                        = 0.0f; /* independent Iq ripple, A */
+    uint8_t triggerRecover                          = 0;
 };
 
 inline void MotorController::init()
@@ -151,30 +111,7 @@ inline void MotorController::run1KhzLoop()
         if(errorHandler.checkError1KHz(adc.analogValues, hardware))
             disableMotor();
         
-        if(enablePositionCloseLoop)
-        {
-            if(enableSpeedCloseLoop)
-            {
-                positionToVelocityPID.setOutputLimit(FABS(defaultVelocityLimit));
-                targetVelocity = positionToVelocityPID(targetPosition, encoder.RAD_accumulatedShaftAngle);
-            }
-            else
-            {
-                positionToCurrentPID.setOutputLimit(FABS(defaultIqLimit));
-                targetIq = positionToCurrentPID(targetPosition, encoder.RAD_accumulatedShaftAngle);
-            }
-        }
-        else
-        {
-            if(enableSpeedCloseLoop)
-            {
-                targetVelocity = defaultVelocityLimit;
-            }
-            else
-            {
-                targetIq = defaultIqLimit;
-            }
-        }
+        motionController.run1KhzLoop();
     }
 
     else if (state == MotorState::Stop)
@@ -240,17 +177,7 @@ inline void MotorController::run1KhzLoop()
     {
         hardware.enableHighSideMosfet();
 
-        targetIq = 0;
-        targetId = 0;
-        targetPosition = 0;
-        targetVelocity = 0;
-        
-        positionToCurrentPID.reset();
-        positionToVelocityPID.reset();
-        velocityPID.reset();
-        foc.IdPID.reset();
-        foc.IqPID.reset();
-
+        motionController.reset();
         state = MotorState::Running;
     }
 
@@ -261,43 +188,28 @@ inline void MotorController::run4KhzLoop()
     if(state != MotorState::Running)
         return;
 
-    if(enableSpeedCloseLoop)
-    {
-        velocityPID.setOutputLimit(FABS(defaultIqLimit));
-        targetIq = velocityPID(targetVelocity, encoder.RAD_shaftAngularVelocity);
-    }
+    motionController.run4KhzLoop();
 }
 
 inline void MotorController::runHighFreqLoop()
 {
-    FOC::FOCInput& focInput = foc.getFOCInput();
-    focInput.measuredIA = adc.analogValues.measuredIA;
-    focInput.measuredIB = adc.analogValues.measuredIB;
-    focInput.measuredIC = adc.analogValues.measuredIC;
-    focInput.measuredVbus = adc.analogValues.Vbus;
 
-    /* Speed PID output plus the independently injected torque ripple. */
-    focInput.targetIq = targetIq + targetIqModulation;
-    focInput.targetId = targetId;
-    focInput.Q16_electricAngle = encoder.Q16_electricAngle;
-    focInput.RAD_electricAngularVelocity = encoder.RAD_electricAngularVelocity;
-    focInput.RAD_shaftAngularVelocity = encoder.RAD_shaftAngularVelocity;
-
-    foc.currentForwardTransform();
-
-    /* 只有在 Running 的情况下, 才尝试错误保护和控制 */
-    if(state != MotorState::Running)
-        return;
-
-    if(errorHandler.checkErrorHighFreq(adc.analogValues))
+    if (state == MotorState::Running)
     {
-        disableMotor();
-        return;
+        if(errorHandler.checkErrorHighFreq(adc.analogValues))
+        {
+            disableMotor();
+            return;
+        }
+
+        FOC::FOCOutput& focOutput = motionController.runHighFreqLoop(false);
+        hardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
     }
-
-    FOC::FOCOutput& focOutput = foc.runHighFreqLoop();
-
-    hardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
+    else
+    {
+        /* 非 Running 模式下, 只进行 Sensing */
+        motionController.runHighFreqLoop(true);
+    }
 }
 
 } // namespace Control::Motor

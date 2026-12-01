@@ -120,7 +120,7 @@ namespace InterBoard
 #define CONTROL_PACKET_TRIGGER_RESET_MASK       0x80
 
 
-extern PositionalPID_t positionToCurrentPID, positionToVelocityPID, velocityPID;
+extern PositionalPID_t positionToCurrentPID, positionToVelocityPID, velocityToCurrentPID;
 extern IncrementalPID_t IqPID, IdPID;
 
 
@@ -164,7 +164,7 @@ void InterBoard_Decode(uint32_t CANId, uint8_t* rxBuffer)
         {
             if(rxBuffer[1] & CONTROL_PACKET_SPEED_CONTROL_MASK)
             {
-                PositionalPIDreset(&velocityPID);
+                PositionalPIDreset(&velocityToCurrentPID);
                 PositionalPIDreset(&positionToVelocityPID);
                 MotorStatus.enableSpeedCloseLoop = 1;            
             }

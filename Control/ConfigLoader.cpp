@@ -256,7 +256,7 @@ void update()
             // Pack data
             const Control::PIDParameters_t positionToCurrentPIDParam = Control::Motor::positionToCurrentPID.getParameters();
             const Control::PIDParameters_t positionToVelocityPIDParam = Control::Motor::positionToVelocityPID.getParameters();
-            const Control::PIDParameters_t velocityPIDParam = Control::Motor::velocityPID.getParameters();
+            const Control::PIDParameters_t velocityPIDParam = Control::Motor::velocityToCurrentPID.getParameters();
             const Control::PIDParameters_t iqPIDParam = Control::FOC::IqPID.getParameters();
             const Control::PIDParameters_t idPIDParam = Control::FOC::IdPID.getParameters();
 
@@ -378,7 +378,7 @@ ConfigLoaderError loadAllConfigFromFlash()
 
     Control::Motor::positionToCurrentPID.setParameters(positionToCurrentPIDParam);
     Control::Motor::positionToVelocityPID.setParameters(positionToVelocityPIDParam);
-    Control::Motor::velocityPID.setParameters(velocityPIDParam);
+    Control::Motor::velocityToCurrentPID.setParameters(velocityPIDParam);
     Control::FOC::IqPID.setParameters(iqPIDParam);
     Control::FOC::IdPID.setParameters(idPIDParam);
 
@@ -507,7 +507,7 @@ ConfigLoaderError loadPIDConfigFromFlash(PIDType pidType)
         break;
     case PIDType::VelocityPID:
         unpackConfigFromBuffer(VelocityPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::Motor::velocityPID.setParameters(pidParam);
+        Control::Motor::velocityToCurrentPID.setParameters(pidParam);
         break;
     case PIDType::IqPID:
         unpackConfigFromBuffer(IqPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));

@@ -21,11 +21,7 @@
 
 namespace Control::FOC
 {
-enum class TorqueControlMode : uint8_t
-{
-    CURRENT_TOURQUE_CONTROL = 0,
-    VOLTAGE_TOURQUE_CONTROL,
-};
+
 
 struct FocConfig
 {
@@ -37,21 +33,22 @@ struct FocConfig
     PIDParameters_t IdPIDParameters;        /* d 轴电流环 PID 参数 */
 };
 
-struct FOCInput
+struct FOCSensingInput
 {
-    TorqueControlMode torqueControlMode;    /* 电流环控制模式 */
-
     float measuredIA    = 0.0f;             /* 测量的 A 相电流, A */
     float measuredIB    = 0.0f;             /* 测量的 B 相电流, A */
     float measuredIC    = 0.0f;             /* 测量的 C 相电流, A */
     float measuredVbus  = 0.0f;             /* 测量的总线电压, V */
 
-    float targetIq      = 0.0f;             /* 目标的 q 轴电流, A */
-    float targetId      = 0.0f;             /* 目标的 d 轴电流, A */
-
-    int16_t Q16_electricAngle           = 0;        /* 测量角度转换为电角度, int16_t Q16 定点数 */
+    uint16_t Q16_electricAngle          = 0;        /* 测量角度转换为电角度, uint16_t Q16 定点数 */
     float RAD_electricAngularVelocity   = 0.0f;     /* 测量的电机角速度, RAD/S */
     float RAD_shaftAngularVelocity      = 0.0f;     /* 测量的输出轴角速度, RAD/S */
+};
+
+struct FOCControlInput
+{
+    float targetIq      = 0.0f;             /* 目标的 q 轴电流, A */
+    float targetId      = 0.0f;             /* 目标的 d 轴电流, A */
 };
 
 struct FOCOutput
@@ -63,13 +60,12 @@ struct FOCOutput
 
 class FOC
 {
-    FocConfig focConfig;
 
 public:
     explicit FOC(const FocConfig& focConfig_)
-        : focConfig(focConfig_),
-          IqPID(focConfig_.IqPIDParameters),
-          IdPID(focConfig_.IdPIDParameters)
+        : IqPID(focConfig_.IqPIDParameters),
+          IdPID(focConfig_.IdPIDParameters),
+          focConfig(focConfig_)
     {
     }
 
@@ -80,22 +76,26 @@ public:
         IdPID.setParameters(focConfig_.IdPIDParameters);
     }
 
-    FOCInput& getFOCInput() { return focInput; }
-    const FOCInput& getFOCInput() const { return focInput; }
+
+    FOCSensingInput& getFOCSensingInput() { return focSensingInput; }
+    const FOCSensingInput& getFOCSensingInput() const { return focSensingInput; }
+    FOCControlInput& getFOCControlInput() { return focControlInput; }
+    const FOCControlInput& getFOCControlInput() const { return focControlInput; }
+    FOCOutput& getFOCOutput() { return focOutput; }
     const FOCOutput& getFOCOutput() const { return focOutput; }
 
     /**
      * @brief Clark, Park 正变换, 更新电流环的测量值, 方便在不使能输出的情况下查看测量值情况
-     * 调用前需要外部填充 focInput
+     * 调用前需要外部填充 focSensingInput
      */
     void currentForwardTransform();
 
-    FOCOutput& voltageInverseTransform(int16_t angle, float VBus, float outputUq, float outputUd);
+    FOCOutput& voltageInverseTransform(uint16_t angle, float VBus, float outputUq, float outputUd);
 
     /**
      * @brief 更新电流环的输出值, 需要在使能输出的情况下调用
      */
-    FOCOutput& runHighFreqLoop();
+    FOCOutput& runHighFreqLoop(bool enableCurrentCloseLoop);
 
     Control::IncrementalPID IqPID;
     Control::IncrementalPID IdPID;
@@ -103,7 +103,10 @@ public:
 private:
     FOCOutput& generateSVPWM(float Dalpha, float Dbeta);
 
-    FOCInput focInput;
+    FocConfig focConfig;
+
+    FOCSensingInput focSensingInput;
+    FOCControlInput focControlInput;
     FOCOutput focOutput;
 
     float measuredIalpha            = 0.0f;
@@ -126,7 +129,7 @@ private:
     float outputUdWithFeedForward   = 0.0f;
     float outputDalpha              = 0.0f;
     float outputDbeta               = 0.0f;
-    int16_t outputAngle             = 0;
+    uint16_t outputAngle            = 0;
 };
 
 inline float fastInvSquareRoot(float number)
@@ -235,30 +238,31 @@ inline FOCOutput& FOC::generateSVPWM(float Dalpha, float Dbeta)
     return focOutput;
 }
 
-static float fuck[2] = {0.0f, 0.0f};
 inline void FOC::currentForwardTransform()
 {
     // Clarke 变换
     // measuredIalpha = measuredIA - 0.5f * measuredIB - 0.5f * measuredIphaseC;
     // measuredIbeta = SQRT3_OVER_2 * (measuredIB - measuredIphaseC);
     // 等幅值形式
-    measuredIalpha = focInput.measuredIA;
-    measuredIbeta = ONE_OVER_SQRT3 * (focInput.measuredIA + 2.0f * focInput.measuredIB);
+    measuredIalpha = focSensingInput.measuredIA;
+    measuredIbeta = ONE_OVER_SQRT3 *
+        (focSensingInput.measuredIA + 2.0f * focSensingInput.measuredIB);
 
     // Park 变换
     // measuredId = measuredIalpha * cosf(realAngle) + measuredIbeta * sinf(realAngle);
     // measuredIq = measuredIalpha * sinf(realAngle) - measuredIbeta * cosf(realAngle);
     float cordicOutputSin;
     float cordicOutputCos;
-    Utils::Trigonometric::sinCos(focInput.Q16_electricAngle, &cordicOutputSin, &cordicOutputCos);
-    fuck[0] = cordicOutputSin;
-    fuck[1] = cordicOutputCos;
+    Utils::Trigonometric::sinCos(
+        focSensingInput.Q16_electricAngle,
+        &cordicOutputSin,
+        &cordicOutputCos);
 
     measuredId = cordicOutputCos * measuredIalpha + cordicOutputSin * measuredIbeta;
     measuredIq = -cordicOutputSin * measuredIalpha + cordicOutputCos * measuredIbeta;
 }
 
-inline FOCOutput& FOC::voltageInverseTransform(int16_t angle, float VBus, float outputUq, float outputUd)
+inline FOCOutput& FOC::voltageInverseTransform(uint16_t angle, float VBus, float outputUq, float outputUd)
 {
     // Inverse Park Transform
     // outputUalpha = outputUd * cosf(angle) - outputUq * sinf(angle);
@@ -284,10 +288,9 @@ inline FOCOutput& FOC::voltageInverseTransform(int16_t angle, float VBus, float 
     return generateSVPWM(outputDalpha, outputDbeta);
 }
 
-static int16_t openloopAngle = 0;
-inline FOCOutput& FOC::runHighFreqLoop()
+inline FOCOutput& FOC::runHighFreqLoop(bool enableCurrentCloseLoop)
 {
-    float outputLimitVoltage = focInput.measuredVbus;
+    float outputLimitVoltage = focSensingInput.measuredVbus;
 
     /*
     float v_d_ff = (1.0f * controller->i_d_ref * R_PHASE - controller->dtheta_elec * L_Q * controller->i_q); // feed-forward voltages
@@ -297,19 +300,31 @@ inline FOCOutput& FOC::runHighFreqLoop()
     if (focConfig.kv <= 1e-3f)
         backwardEMF = 0.0f;
     else
-        backwardEMF = focInput.RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO / focConfig.kv;
+        backwardEMF =
+            focSensingInput.RAD_shaftAngularVelocity
+            * RAD_PER_S_TO_RPM_RATIO
+            / focConfig.kv;
     // DQ 解耦前馈要滤波
     measuredIqFiltered = measuredIqLPF(measuredIq);
     measuredIdFiltered = measuredIdLPF(measuredId);
 
-    outputUqFeedForward = focConfig.phaseResistance * focInput.targetIq + measuredIdFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance + backwardEMF;
-    outputUdFeedForward = focConfig.phaseResistance * focInput.targetId - measuredIqFiltered * focInput.RAD_electricAngularVelocity * focConfig.phaseInductance;
+    outputUqFeedForward =
+        focConfig.phaseResistance * focControlInput.targetIq
+        + measuredIdFiltered
+            * focSensingInput.RAD_electricAngularVelocity
+            * focConfig.phaseInductance
+        + backwardEMF;
+    outputUdFeedForward =
+        focConfig.phaseResistance * focControlInput.targetId
+        - measuredIqFiltered
+            * focSensingInput.RAD_electricAngularVelocity
+            * focConfig.phaseInductance;
 
-    if(focInput.torqueControlMode == TorqueControlMode::CURRENT_TOURQUE_CONTROL)
+    if(enableCurrentCloseLoop)
     {
         // 电流 PI
-        outputUq = IqPID(focInput.targetIq, measuredIq);
-        outputUd = IdPID(focInput.targetId, measuredId);
+        outputUq = IqPID(focControlInput.targetIq, measuredIq);
+        outputUd = IdPID(focControlInput.targetId, measuredId);
 
         outputUqWithFeedForward = outputUq + outputUqFeedForward;
         outputUdWithFeedForward = outputUd + outputUdFeedForward;
@@ -349,12 +364,17 @@ inline FOCOutput& FOC::runHighFreqLoop()
         outputUdWithFeedForward = CLAMP(outputUdWithFeedForward, -outputLimitVoltage, outputLimitVoltage);
     }
 
-    outputAngle = focInput.Q16_electricAngle;
+    outputAngle = focSensingInput.Q16_electricAngle;
 
     // 电角度补偿：因为会先写入 shadow register，PWM 结果真正生效是在 1.5 周期之后，所以此处需要补偿 1.5 周期
-    // outputAngle += (int16_t)(focInput.Q16_deltaElectricAngleLPF * 1.5f);
+    // outputAngle +=
+    //     static_cast<uint16_t>(focSensingInput.Q16_deltaElectricAngleLPF * 1.5f);
 
-    return voltageInverseTransform(outputAngle, focInput.measuredVbus, outputUqWithFeedForward, outputUdWithFeedForward);
+    return voltageInverseTransform(
+        outputAngle,
+        focSensingInput.measuredVbus,
+        outputUqWithFeedForward,
+        outputUdWithFeedForward);
 }
 } // namespace Control::FOC
 

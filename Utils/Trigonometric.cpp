@@ -31,9 +31,9 @@ namespace
 {
 constexpr float Q16_TO_RADIANS = TWO_PI / 65536.0f;
 
-float q16ToRadians(int16_t angle)
+float q16ToRadians(uint16_t angle)
 {
-    return static_cast<float>(static_cast<uint16_t>(angle)) * Q16_TO_RADIANS;
+    return static_cast<float>(angle) * Q16_TO_RADIANS;
 }
 } // namespace
 #endif
@@ -119,7 +119,7 @@ constexpr float QuarterSinSlopeTable[32] =
 };
 
 inline void softwareSinCos(
-    int16_t angle,
+    uint16_t angle,
     float* sinValue,
     float* cosValue)
 {
@@ -128,9 +128,8 @@ inline void softwareSinCos(
     constexpr uint16_t FractionMask = (1U << IndexShift) - 1U;
     constexpr uint16_t IntervalCount = FractionMask + 1U;
 
-    const uint16_t phase = static_cast<uint16_t>(angle);
-    const uint16_t quadrant = phase >> 14;
-    const uint16_t quarterOffset = phase & (QuarterCount - 1U);
+    const uint16_t quadrant = angle >> 14;
+    const uint16_t quarterOffset = angle & (QuarterCount - 1U);
     const uint16_t index = quarterOffset >> IndexShift;
     const float residual =
         static_cast<float>(quarterOffset & FractionMask);
@@ -218,11 +217,11 @@ void init()
 #endif
 }
 
-void sinCos(int16_t angle, float* sinValue, float* cosValue)
+void sinCos(uint16_t angle, float* sinValue, float* cosValue)
 {
 #if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_ST_CORDIC
     setFunction(CORDIC_FUNCTION_SINE);
-    hcordic.Instance->WDATA = (0x7FFF << 16) | static_cast<uint16_t>(angle);
+    hcordic.Instance->WDATA = (0x7FFF << 16) | angle;
     cordic15ToDualFloat(static_cast<int32_t>(hcordic.Instance->RDATA), sinValue, cosValue);
 #elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_LIBM
     const float angleRadians = q16ToRadians(angle);
@@ -233,11 +232,11 @@ void sinCos(int16_t angle, float* sinValue, float* cosValue)
 #endif
 }
 
-void sinCosMultiply(float value, int16_t angle, float* sinMulValue, float* cosMulValue)
+void sinCosMultiply(float value, uint16_t angle, float* sinMulValue, float* cosMulValue)
 {
 #if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_ST_CORDIC
     setFunction(CORDIC_FUNCTION_SINE);
-    hcordic.Instance->WDATA = (singleFloatToCordic15(value) << 16) | static_cast<uint16_t>(angle);
+    hcordic.Instance->WDATA = (singleFloatToCordic15(value) << 16) | angle;
     cordic15ToDualFloat(static_cast<int32_t>(hcordic.Instance->RDATA), sinMulValue, cosMulValue);
 #elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_LIBM
     const float angleRadians = q16ToRadians(angle);
