@@ -36,8 +36,6 @@ struct MotorFeedbackSnapshot
     uint16_t rawIA      = 0;
     uint16_t rawIB      = 0;
     uint16_t rawIC      = 0;
-    uint16_t rawHallA   = 0;
-    uint16_t rawHallB   = 0;
     float measuredIA    = 0.0f;
     float measuredIB    = 0.0f;
     float measuredIC    = 0.0f;

@@ -55,14 +55,6 @@ void ADC::updateRawVbus(uint16_t rawVbus)
     analogValues.Vbus = (float)rawVbus * adcCalibrationData.VbusGain;
 }
 
-void ADC::updateRawHall(uint16_t rawHallA, uint16_t rawHallB)
-{
-    analogValues.rawHallA = rawHallA;
-    analogValues.rawHallB = rawHallB;
-}
-
-
-
 /**
  * 检查 ADC 数据的稳定性. 判定条件:
  * 1. VBUS 电压的方差小于稳定性判定阈值, 且电压在稳定性判定范围内.

@@ -35,192 +35,351 @@
  *      5.1 实施步骤: 给定固定 Uq, 记录旋转速度, 计算 KV.
  */
 
-namespace Control
+namespace Control::Calibrator
 {
-MotionController::MotionControllerInput motionControllerInput;
+CalibratorStatus calibratorStatus = {};
+CalibrationResult calibratorResult = {};
 
-constexpr float alignVoltage = 1.0f;
-constexpr uint16_t encoderCalibrateTimePerElectricCycle = 800;
-constexpr uint16_t currentCalibrationTransitionTicks = 200;
-constexpr uint16_t currentCalibrationSettleTicks = 100;
-constexpr uint16_t currentCalibrationSampleTicks = 200;
-constexpr int32_t currentCalibrationAngleStep = (65536 + 3) / 6;
-constexpr float currentCalibrationOpenLoopVoltage =
-    alignVoltage * 2.0f / SQRT3;
+static CalibratorConfig calibratorConfig;
+static MotionController::MotionControllerInput calibratorMotionControllerInput;
 
-enum CurrentCalibrationStateIndex : uint8_t
+constexpr uint16_t calibratorCurrentCalibrationTransitionTicks = 200;
+constexpr uint16_t calibratorCurrentCalibrationSettleTicks = 100;
+constexpr uint16_t calibratorCurrentCalibrationSampleTicks = 200;
+constexpr int32_t calibratorCurrentCalibrationAngleStep = (65536 + 3) / 6;
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+constexpr uint8_t calibratorSinCosEncoderRoughRotorRevolutions = 1;
+constexpr uint8_t calibratorSinCosEncoderRotorRevolutions = 4;
+constexpr uint8_t calibratorSinCosEncoderRotorRevolutionCount =
+    calibratorSinCosEncoderRotorRevolutions * 2;
+constexpr float calibratorSinCosEncoderTargetRotorVelocity = TWO_PI * 2.0f;
+constexpr float calibratorSinCosEncoderAcceleration = TWO_PI * 4.0f;
+constexpr float calibratorSinCosEncoderFeedbackPeriod = 0.001f;
+constexpr uint32_t calibratorSinCosEncoderPassTimeoutTicks = 30000;
+constexpr uint16_t calibratorSinCosEncoderSettleTicks = 200;
+constexpr uint16_t calibratorEncoderZeroSettleTicks = 200;
+constexpr uint16_t calibratorEncoderZeroAverageSamples = 500;
+constexpr uint16_t calibratorEncoderZeroMaxAverageErrorQ16 =
+    65536U * 5U / 360U;
+constexpr uint16_t calibratorEncoderCompensationSettleTicks = 100;
+constexpr uint32_t calibratorEncoderCompensationTimeoutTicks = 30000;
+constexpr float calibratorEncoderCompensationRotorVelocity =
+    TWO_PI * 0.25f;
+constexpr float calibratorEncoderCompensationAcceleration =
+    TWO_PI * 0.5f;
+constexpr float calibratorEncoderCompensationPreRollRotorRevolutions =
+    0.25f;
+#endif
+
+enum PhaseCurrentCalibrationStateIndex : uint8_t
 {
-    currentCalibrationStateAH = 0,
-    currentCalibrationStateCL,
-    currentCalibrationStateBH,
-    currentCalibrationStateAL,
-    currentCalibrationStateCH,
-    currentCalibrationStateBL,
+    calibratorCurrentCalibrationStateAH = 0,
+    calibratorCurrentCalibrationStateCL,
+    calibratorCurrentCalibrationStateBH,
+    calibratorCurrentCalibrationStateAL,
+    calibratorCurrentCalibrationStateCH,
+    calibratorCurrentCalibrationStateBL,
 };
 
+static Motor::MotorFeedbackSnapshot calibratorFeedback = {};
 
-bool Calibrator::start(Motor::MotorFeedbackSnapshot& feedback_,
-                       Motor::MotorControlSnapshot& control_,
-                       Sensor::ADC::ADCCalibrationData& adcCalibrationData_)
+static bool waitForMotorReady();
+static bool waitForNextFeedback();
+static bool publishControl();
+static bool enterCurrentTorqueClosedLoop();
+static float getPhaseCurrentCalibrationVoltage();
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+static uint32_t getEncoderDeltaQ16ForRotorRevolutions(
+    uint8_t rotorRevolutions);
+static float getOpenLoopVelocityForRotorVelocity(float rotorVelocity);
+static int32_t getOpenLoopDeltaQ16ForRotorRevolutions(
+    float rotorRevolutions);
+#endif
+static void updateRawEncoderAccumulation();
+static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs);
+static bool delayFeedbackTicks(uint16_t ticks);
+static bool measurePhaseCurrentCalibrationState(
+    uint8_t stateIndex, int32_t angle);
+static bool runPhaseCurrentCalibration(int32_t startAngleQ16);
+static CalibratorFailureReason validateCalibrationPrerequisites();
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+enum class SinCosSamplingMode : uint8_t
 {
-    feedbackSource = &feedback_;
-    controlSink = &control_;
+    RoughExtrema,
+    CalibratedMoments,
+};
 
-    status = CalibratorStatus{};
-    result = CalibrationResult{};
+static bool runSinCosEncoderRoughCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool applyRoughSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool runSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool runSinCosEncoderMotion(
+    bool reverse,
+    uint8_t revolutions,
+    SinCosSamplingMode samplingMode,
+    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool measureSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool applySinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+static bool measureAverageElectricAngleQ16(uint16_t& averageQ16);
+static CalibratorFailureReason calibrateEncoderElectricAngleZero();
+static bool calibrateEncoderCompensationTable();
+static bool runEncoderCompensationMotion(
+    bool reverse,
+    int32_t targetOpenLoopAngleQ16,
+    bool sampleCalibrationError);
+static void accumulateEncoderCompensationSample(bool reverse);
+#endif
 
-    nextEncoderErrorSampleIndex = 0;
+bool start(const CalibratorConfig& config)
+{
+    calibratorStatus = CalibratorStatus{};
+    calibratorResult = CalibrationResult{};
 
-    for(uint16_t i = 0; i < encoderSamplesPerElectricCycle * maxPolePairs; i++)
+    if(config.feedback == nullptr || config.control == nullptr ||
+       config.adcCalibrationData == nullptr ||
+       config.encoder == nullptr ||
+       config.polePairs == 0 ||
+       config.electricAngleReductionRatio == 0 ||
+       !(config.shaftReductionRatio > 0.0f) ||
+       !(config.alignVoltage > 0.0f))
     {
-        encoderErrors[i] = 0;
-        filteredEncoderErrors[i] = 0.0f;
+        if(config.encoder != nullptr)
+            config.encoder->setCompensationEnabled(false);
+        calibratorStatus.runState = calibratorRunStateFailed;
+        calibratorStatus.failureReason = calibratorFailureInvalidConfig;
+        calibratorStatus.phase = calibratorPhaseFailed;
+        return false;
     }
-    auto fail = [this]()
+
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+    if(config.sinCosEncoder == nullptr ||
+       config.motionController == nullptr ||
+       !(config.encoderOffsetCalibrationAlignVoltage >
+         config.alignVoltage))
     {
-        controlSink->motionControllerInput =
+        config.encoder->setCompensationEnabled(false);
+        calibratorStatus.runState = calibratorRunStateFailed;
+        calibratorStatus.failureReason = calibratorFailureInvalidConfig;
+        calibratorStatus.phase = calibratorPhaseFailed;
+        return false;
+    }
+#endif
+
+    calibratorConfig = config;
+    calibratorStatus.runState = calibratorRunStateCalibrating;
+
+    /* The prerequisite check must observe the user-provided encoder baseline. */
+    calibratorConfig.encoder->setCompensationEnabled(false);
+
+    auto fail = [](CalibratorFailureReason reason)
+    {
+        calibratorStatus.runState = calibratorRunStateFailed;
+        calibratorStatus.failureReason = reason;
+        calibratorStatus.phase = calibratorPhaseFailed;
+        calibratorConfig.control->motionControllerInput =
             MotionController::MotionControllerInput{
                 .motionControlMode = MotionController::MotionControlMode::OpenLoopVoltageControl
             };
-        controlSink->pending = true;
+        calibratorConfig.control->pending = true;
         return false;
     };
 
+    calibratorStatus.phase = calibratorPhaseWaitingForMotorReady;
     if(!waitForMotorReady())
-        return fail();
+        return fail(calibratorFailureMotorNotReady);
 
-    lastRawEncoder = feedback.Q16_rawEncoder;
-    rawEncoderAccumulated = lastRawEncoder;
+    CalibratorPhaseCurrentCalibrationStatus& phaseCurrentCalibration =
+        calibratorStatus.phaseCurrentCalibration;
+    phaseCurrentCalibration.lastEncoderQ16 =
+        calibratorFeedback.Q16_rawEncoder;
+    phaseCurrentCalibration.encoderAccumulatedQ16 =
+        phaseCurrentCalibration.lastEncoderQ16;
 
-    polePairs = feedback.electricAngleReductionRatio;
-    if(polePairs == 0 || polePairs > maxPolePairs)
-        polePairs = 7;
+    phaseCurrentCalibration.polePairs = calibratorConfig.polePairs;
+    phaseCurrentCalibration.electricAngleReductionRatio =
+        calibratorConfig.electricAngleReductionRatio;
 
-    if(!runCurrentAndEncoderCalibration(status.currentAngle))
-        return fail();
+    calibratorStatus.phase = calibratorPhaseCurrentCalibration;
+    if(!runPhaseCurrentCalibration(calibratorStatus.currentAngle))
+        return fail(calibratorFailurePhaseCurrentCalibration);
 
-    adcCalibrationData_.IAGain *= result.currentGainCorrectionA;
-    adcCalibrationData_.IBGain *= result.currentGainCorrectionB;
+    const CalibratorFailureReason prerequisiteFailure =
+        validateCalibrationPrerequisites();
+    if(prerequisiteFailure != calibratorFailureNone)
+        return fail(prerequisiteFailure);
 
-    /* Repeat the same scan with the corrected gains and keep only this result. */
-    result = CalibrationResult{};
-    if(!runCurrentAndEncoderCalibration(status.currentAngle))
-        return fail();
+    calibratorConfig.adcCalibrationData->IAGain *=
+        calibratorResult.adcGainCorrectionA;
+    calibratorConfig.adcCalibrationData->IBGain *=
+        calibratorResult.adcGainCorrectionB;
 
-    if(!moveOpenLoopTo(status.currentAngle, 0.0f, 200, false))
-        return fail();
+    if(!moveOpenLoopTo(calibratorStatus.currentAngle, 0.0f, 200))
+        return fail(calibratorFailurePhaseCurrentCalibration);
 
-    return true;
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+    calibratorStatus.phase = calibratorPhaseSinCosEncoderRoughCalibration;
+    if(!runSinCosEncoderRoughCalibration(calibratorConfig.sinCosEncoder))
+        return fail(calibratorFailureSinCosRoughCalibration);
+    calibratorStatus.phase = calibratorPhaseSinCosEncoderCalibration;
+    if(!runSinCosEncoderCalibration(calibratorConfig.sinCosEncoder))
+        return fail(calibratorFailureSinCosPreciseCalibration);
 
+    calibratorStatus.phase = calibratorPhaseEncoderZeroCalibration;
+    const CalibratorFailureReason encoderZeroFailure =
+        calibrateEncoderElectricAngleZero();
+    if(encoderZeroFailure != calibratorFailureNone)
+        return fail(encoderZeroFailure);
 
-    /*
-     * Move to a known negative electrical position and then sweep one complete
-     * electrical cycle forward and backward while recording encoder error.
-     */
-    if(!moveOpenLoopTo(-65536, alignVoltage, encoderCalibrateTimePerElectricCycle, false))
-        return fail();
-    if(!moveOpenLoopTo(0, alignVoltage, encoderCalibrateTimePerElectricCycle, false))
-        return fail();
+    calibratorStatus.phase = calibratorPhaseEncoderCompensationCalibration;
+    if(!calibrateEncoderCompensationTable())
+        return fail(calibratorFailureEncoderCompensationCalibration);
+#endif
 
-    status.encoderRecordingStatus = 1;
-    nextEncoderErrorSampleIndex = 0;
-    actionStartAngle = status.currentAngle;
-    if(!moveOpenLoopTo(65536 * polePairs, alignVoltage,
-                       encoderCalibrateTimePerElectricCycle * polePairs, true))
-        return fail();
-    status.encoderRecordingStatus = 0;
+    if(!enterCurrentTorqueClosedLoop())
+        return fail(calibratorFailureFinalControlMode);
 
-    if(!moveOpenLoopTo(65536 * (polePairs + 1), alignVoltage,
-                       encoderCalibrateTimePerElectricCycle, false))
-        return fail();
-    if(!moveOpenLoopTo(65536 * polePairs, alignVoltage,
-                       encoderCalibrateTimePerElectricCycle, false))
-        return fail();
-
-    status.encoderRecordingStatus = 2;
-    nextEncoderErrorSampleIndex = 0;
-    actionStartAngle = status.currentAngle;
-    if(!moveOpenLoopTo(0, alignVoltage,
-                       encoderCalibrateTimePerElectricCycle * polePairs, true))
-        return fail();
-    status.encoderRecordingStatus = 0;
-
-    calculateEncoderCompensation();
-    if(!moveOpenLoopTo(0, 0.0f, 200, false))
-        return fail();
-
+    calibratorStatus.runState = calibratorRunStateSucceeded;
+    calibratorStatus.failureReason = calibratorFailureNone;
+    calibratorStatus.phase = calibratorPhaseCompleted;
     return true;
 }
 
-bool Calibrator::waitForMotorReady()
+static bool waitForMotorReady()
 {
     while(true)
     {
         if(!waitForNextFeedback())
             return false;
-        if(feedback.motionReady)
+        if(calibratorFeedback.motionReady)
             return true;
     }
 }
 
-bool Calibrator::publishControl()
+static bool publishControl()
 {
-    if(controlSink == nullptr || feedbackSource == nullptr)
+    if(calibratorConfig.control == nullptr ||
+       calibratorConfig.feedback == nullptr)
         return false;
 
-    while(controlSink->pending)
+    while(calibratorConfig.control->pending)
     {
-        if(feedbackSource->pending && !feedbackSource->motionReady)
+        if(calibratorConfig.feedback->pending &&
+           !calibratorConfig.feedback->motionReady)
             return false;
     }
 
-    controlSink->motionControllerInput = motionControllerInput;
-    controlSink->pending = true;
+    calibratorConfig.control->motionControllerInput =
+        calibratorMotionControllerInput;
+    calibratorConfig.control->pending = true;
     return true;
 }
 
-bool Calibrator::waitForNextFeedback()
+static bool enterCurrentTorqueClosedLoop()
 {
-    if(feedbackSource == nullptr)
+    calibratorMotionControllerInput = {};
+    calibratorMotionControllerInput.motionControlMode =
+        MotionController::MotionControlMode::TorqueControl;
+    calibratorMotionControllerInput.torqueControlMode =
+        MotionController::TorqueControlMode::CurrentTorqueControl;
+    calibratorMotionControllerInput.targetId = 0.0f;
+    calibratorMotionControllerInput.targetIq = 0.0f;
+
+    if(!publishControl())
+        return false;
+    return waitForNextFeedback();
+}
+
+static bool waitForNextFeedback()
+{
+    if(calibratorConfig.feedback == nullptr)
         return false;
 
-    while(!feedbackSource->pending)
+    while(!calibratorConfig.feedback->pending)
     {
     }
 
-    feedback = *feedbackSource;
-    feedbackSource->pending = false;
+    calibratorFeedback = *calibratorConfig.feedback;
+    calibratorConfig.feedback->pending = false;
 
-    if(feedback.protectionActive)
+    if(calibratorFeedback.protectionActive)
         return false;
 
     updateRawEncoderAccumulation();
     return true;
 }
 
-void Calibrator::updateRawEncoderAccumulation()
+static float getPhaseCurrentCalibrationVoltage()
 {
-    rawEncoderAccumulated += static_cast<int16_t>(feedback.Q16_rawEncoder - lastRawEncoder);
-    lastRawEncoder = feedback.Q16_rawEncoder;
+    return calibratorConfig.alignVoltage * 2.0f / SQRT3;
 }
 
-bool Calibrator::moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs,
-                                bool recordEncoderError)
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+static uint32_t getEncoderDeltaQ16ForRotorRevolutions(
+    uint8_t rotorRevolutions)
 {
-    const int32_t startAngle = status.currentAngle;
-    const float startVoltage = status.currentVoltage;
+    /*
+     * One rotor revolution is polePairs electrical revolutions. One encoder
+     * revolution contains electricAngleReductionRatio electrical revolutions.
+     */
+    const uint64_t numerator =
+        static_cast<uint64_t>(rotorRevolutions) *
+        calibratorConfig.polePairs * 65536U;
+    const uint32_t denominator =
+        calibratorConfig.electricAngleReductionRatio;
+    const uint64_t rounded =
+        (numerator + denominator / 2U) / denominator;
+    return static_cast<uint32_t>(rounded);
+}
 
-    motionControllerInput.motionControlMode = MotionController::MotionControlMode::OpenLoopVoltageControl;
-    motionControllerInput.targetUq = 0.0f;
-    motionControllerInput.targetUd = voltage;
+static float getOpenLoopVelocityForRotorVelocity(float rotorVelocity)
+{
+    /* SpeedToOpenLoopVoltageControl expects output-shaft velocity. */
+    return rotorVelocity * calibratorConfig.polePairs /
+           calibratorConfig.electricAngleReductionRatio *
+           calibratorConfig.shaftReductionRatio;
+}
+
+static int32_t getOpenLoopDeltaQ16ForRotorRevolutions(
+    float rotorRevolutions)
+{
+    return static_cast<int32_t>(
+        rotorRevolutions * calibratorConfig.polePairs * 65536.0f);
+}
+#endif
+
+static void updateRawEncoderAccumulation()
+{
+    CalibratorPhaseCurrentCalibrationStatus& phaseCurrentCalibration =
+        calibratorStatus.phaseCurrentCalibration;
+    phaseCurrentCalibration.encoderAccumulatedQ16 += static_cast<int16_t>(
+        calibratorFeedback.Q16_rawEncoder -
+        phaseCurrentCalibration.lastEncoderQ16);
+    phaseCurrentCalibration.lastEncoderQ16 =
+        calibratorFeedback.Q16_rawEncoder;
+}
+
+static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs)
+{
+    const int32_t startAngle = calibratorStatus.currentAngle;
+    const float startVoltage = calibratorStatus.currentVoltage;
+
+    calibratorMotionControllerInput.motionControlMode =
+        MotionController::MotionControlMode::OpenLoopVoltageControl;
+    calibratorMotionControllerInput.targetUq = 0.0f;
+    calibratorMotionControllerInput.targetUd = voltage;
 
     if(durationMs == 0)
     {
-        motionControllerInput.targetElectricAngleQ16 = static_cast<uint16_t>(angle);
+        calibratorMotionControllerInput.targetElectricAngleQ16 =
+            static_cast<uint16_t>(angle);
         if(!publishControl())
             return false;
-        status.currentAngle = angle;
-        status.currentVoltage = voltage;
+        calibratorStatus.currentAngle = angle;
+        calibratorStatus.currentVoltage = voltage;
         return waitForNextFeedback();
     }
 
@@ -231,26 +390,25 @@ bool Calibrator::moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationM
             static_cast<int32_t>((angle - startAngle) * ratio);
         const float nextVoltage = startVoltage + (voltage - startVoltage) * ratio;
 
-        motionControllerInput.targetElectricAngleQ16 = static_cast<uint16_t>(nextAngle);
-        motionControllerInput.targetUd = nextVoltage;
+        calibratorMotionControllerInput.targetElectricAngleQ16 =
+            static_cast<uint16_t>(nextAngle);
+        calibratorMotionControllerInput.targetUd = nextVoltage;
         if(!publishControl())
             return false;
 
         if(!waitForNextFeedback())
             return false;
 
-        status.currentAngle = nextAngle;
-        status.currentVoltage = nextVoltage;
-        if(recordEncoderError)
-            this->recordEncoderError();
+        calibratorStatus.currentAngle = nextAngle;
+        calibratorStatus.currentVoltage = nextVoltage;
     }
 
-    status.currentAngle = angle;
-    status.currentVoltage = voltage;
+    calibratorStatus.currentAngle = angle;
+    calibratorStatus.currentVoltage = voltage;
     return true;
 }
 
-bool Calibrator::delayFeedbackTicks(uint16_t ticks)
+static bool delayFeedbackTicks(uint16_t ticks)
 {
     for(uint16_t elapsed = 0; elapsed < ticks; elapsed++)
     {
@@ -260,141 +418,186 @@ bool Calibrator::delayFeedbackTicks(uint16_t ticks)
     return true;
 }
 
-bool Calibrator::measureCurrentCalibrationState(uint8_t stateIndex,
-                                                 int32_t angle)
+static bool measurePhaseCurrentCalibrationState(
+    uint8_t stateIndex, int32_t angle)
 {
     if(stateIndex >= 6)
         return false;
 
-    if(!moveOpenLoopTo(angle, currentCalibrationOpenLoopVoltage,
-                       currentCalibrationTransitionTicks, false))
+    const float phaseCurrentCalibrationVoltage =
+        getPhaseCurrentCalibrationVoltage();
+    if(!moveOpenLoopTo(angle, phaseCurrentCalibrationVoltage,
+                       calibratorCurrentCalibrationTransitionTicks))
         return false;
 
-    calibrationVoltageStatistics.reset();
-    calibrationCurrentAStatistics.reset();
-    calibrationCurrentBStatistics.reset();
-    calibrationCurrentCStatistics.reset();
+    CalibratorPhaseCurrentCalibrationStatus& calibration =
+        calibratorStatus.phaseCurrentCalibration;
+    calibration.activeState = stateIndex;
+    calibration.sampleCount = 0;
+    calibration.busVoltageSum = 0.0f;
+    calibration.currentASum = 0.0f;
+    calibration.currentBSum = 0.0f;
+    calibration.currentCSum = 0.0f;
 
-    if(!delayFeedbackTicks(currentCalibrationSettleTicks))
+    if(!delayFeedbackTicks(calibratorCurrentCalibrationSettleTicks))
         return false;
 
-    for(uint16_t sample = 0; sample < currentCalibrationSampleTicks; sample++)
+    for(uint16_t sample = 0;
+        sample < calibratorCurrentCalibrationSampleTicks;
+        sample++)
     {
         if(!waitForNextFeedback())
             return false;
-        calibrationVoltageStatistics.addData(feedback.measuredVbus);
-        calibrationCurrentAStatistics.addData(feedback.measuredIA);
-        calibrationCurrentBStatistics.addData(feedback.measuredIB);
-        calibrationCurrentCStatistics.addData(feedback.measuredIC);
+
+        calibration.sampleCount++;
+        calibration.busVoltageSum += calibratorFeedback.measuredVbus;
+        calibration.currentASum += calibratorFeedback.measuredIA;
+        calibration.currentBSum += calibratorFeedback.measuredIB;
+        calibration.currentCSum += calibratorFeedback.measuredIC;
     }
 
-    if(calibrationVoltageStatistics.getMean() <= currentCalibrationOpenLoopVoltage)
+    const float inverseSampleCount =
+        1.0f / static_cast<float>(calibration.sampleCount);
+    calibration.stateMeasuredBusVoltage[stateIndex] =
+        calibration.busVoltageSum * inverseSampleCount;
+    calibration.stateCurrentA[stateIndex] =
+        calibration.currentASum * inverseSampleCount;
+    calibration.stateCurrentB[stateIndex] =
+        calibration.currentBSum * inverseSampleCount;
+    calibration.stateCurrentC[stateIndex] =
+        calibration.currentCSum * inverseSampleCount;
+
+    if(calibration.stateMeasuredBusVoltage[stateIndex] <=
+       phaseCurrentCalibrationVoltage)
         return false;
 
-    result.calibrationStateVoltage[stateIndex] =
-        currentCalibrationOpenLoopVoltage * SQRT3_OVER_2;
-    result.calibrationStateCurrentA[stateIndex] =
-        calibrationCurrentAStatistics.getMean();
-    result.calibrationStateCurrentB[stateIndex] =
-        calibrationCurrentBStatistics.getMean();
-    result.calibrationStateCurrentC[stateIndex] =
-        calibrationCurrentCStatistics.getMean();
-    result.calibrationStateEncoderRaw[stateIndex] = feedback.Q16_rawEncoder;
-    result.calibrationStateEncoderAccumulated[stateIndex] =
-        rawEncoderAccumulated;
+    calibration.stateEffectiveVoltage[stateIndex] =
+        phaseCurrentCalibrationVoltage * SQRT3_OVER_2;
+    calibration.stateEncoderQ16[stateIndex] =
+        calibratorFeedback.Q16_rawEncoder;
+    calibration.stateEncoderAccumulatedQ16[stateIndex] =
+        calibration.encoderAccumulatedQ16;
     return true;
 }
 
-bool Calibrator::runCurrentAndEncoderCalibration(int32_t startAngleQ16)
+static bool runPhaseCurrentCalibration(int32_t startAngleQ16)
 {
-    for(uint8_t stateIndex = currentCalibrationStateAH;
-        stateIndex <= currentCalibrationStateBL; stateIndex++)
+    CalibratorPhaseCurrentCalibrationStatus& calibration =
+        calibratorStatus.phaseCurrentCalibration;
+
+    for(uint8_t stateIndex = calibratorCurrentCalibrationStateAH;
+        stateIndex <= calibratorCurrentCalibrationStateBL; stateIndex++)
     {
         const int32_t angle =
-            startAngleQ16 + stateIndex * currentCalibrationAngleStep;
-        if(!measureCurrentCalibrationState(stateIndex, angle))
+            startAngleQ16 + stateIndex * calibratorCurrentCalibrationAngleStep;
+        if(!measurePhaseCurrentCalibrationState(stateIndex, angle))
             return false;
     }
 
     /* Finish the final 60 degrees so the voltage vector completes one full turn. */
-    if(!moveOpenLoopTo(startAngleQ16 + 6 * currentCalibrationAngleStep,
-                       currentCalibrationOpenLoopVoltage,
-                       currentCalibrationTransitionTicks,
-                       false))
+    if(!moveOpenLoopTo(
+           startAngleQ16 + 6 * calibratorCurrentCalibrationAngleStep,
+           getPhaseCurrentCalibrationVoltage(),
+           calibratorCurrentCalibrationTransitionTicks))
         return false;
 
     /* Use AH/BH/CH to validate the phase-to-ADC mapping and current direction. */
     constexpr uint8_t phaseUpperStates[3] = {
-        currentCalibrationStateAH,
-        currentCalibrationStateBH,
-        currentCalibrationStateCH,
+        calibratorCurrentCalibrationStateAH,
+        calibratorCurrentCalibrationStateBH,
+        calibratorCurrentCalibrationStateCH,
     };
     constexpr float minimumDominantCurrent = 1e-4f;
     for(uint8_t phase = 0; phase < 3; phase++)
     {
         const uint8_t stateIndex = phaseUpperStates[phase];
         const float phaseCurrents[3] = {
-            result.calibrationStateCurrentA[stateIndex],
-            result.calibrationStateCurrentB[stateIndex],
-            result.calibrationStateCurrentC[stateIndex],
+            calibration.stateCurrentA[stateIndex],
+            calibration.stateCurrentB[stateIndex],
+            calibration.stateCurrentC[stateIndex],
         };
 
         float maxAbsoluteCurrent = FABS(phaseCurrents[0]);
-        result.phaseXADCindex[phase] = 0;
+        calibration.phaseAdcIndex[phase] = 0;
         for(uint8_t adcIndex = 1; adcIndex < 3; adcIndex++)
         {
             const float current = FABS(phaseCurrents[adcIndex]);
             if(current > maxAbsoluteCurrent)
             {
                 maxAbsoluteCurrent = current;
-                result.phaseXADCindex[phase] = adcIndex;
+                calibration.phaseAdcIndex[phase] = adcIndex;
             }
         }
 
-        result.phaseXCurrentSign[phase] = phaseCurrents[result.phaseXADCindex[phase]] > 0.0f;
+        calibration.phaseCurrentSign[phase] =
+            phaseCurrents[calibration.phaseAdcIndex[phase]] > 0.0f;
         if(maxAbsoluteCurrent < minimumDominantCurrent ||
-           result.phaseXADCindex[phase] != phase ||
-           result.phaseXCurrentSign[phase] == false)
+           calibration.phaseAdcIndex[phase] != phase ||
+           calibration.phaseCurrentSign[phase] == false)
             return false;
     }
 
-    for(uint8_t stateIndex = currentCalibrationStateAH;
-        stateIndex <= currentCalibrationStateBL; stateIndex++)
+    for(uint8_t stateIndex = calibratorCurrentCalibrationStateAH;
+        stateIndex <= calibratorCurrentCalibrationStateBL; stateIndex++)
     {
-        if(result.calibrationStateVoltage[stateIndex] <= 0.0f)
+        if(calibration.stateEffectiveVoltage[stateIndex] <= 0.0f)
             return false;
     }
 
     const float yAAH = 0.5f *
-        (FABS(result.calibrationStateCurrentA[currentCalibrationStateAH]) /
-             result.calibrationStateVoltage[currentCalibrationStateAH] +
-         FABS(result.calibrationStateCurrentA[currentCalibrationStateAL]) /
-             result.calibrationStateVoltage[currentCalibrationStateAL]);
+        (FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateAH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateAH] +
+         FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateAL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateAL]);
     const float yBAH = 0.5f *
-        (FABS(result.calibrationStateCurrentB[currentCalibrationStateAH]) /
-             result.calibrationStateVoltage[currentCalibrationStateAH] +
-         FABS(result.calibrationStateCurrentB[currentCalibrationStateAL]) /
-             result.calibrationStateVoltage[currentCalibrationStateAL]);
+        (FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateAH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateAH] +
+         FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateAL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateAL]);
     const float yABH = 0.5f *
-        (FABS(result.calibrationStateCurrentA[currentCalibrationStateBH]) /
-             result.calibrationStateVoltage[currentCalibrationStateBH] +
-         FABS(result.calibrationStateCurrentA[currentCalibrationStateBL]) /
-             result.calibrationStateVoltage[currentCalibrationStateBL]);
+        (FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateBH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateBH] +
+         FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateBL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateBL]);
     const float yBBH = 0.5f *
-        (FABS(result.calibrationStateCurrentB[currentCalibrationStateBH]) /
-             result.calibrationStateVoltage[currentCalibrationStateBH] +
-         FABS(result.calibrationStateCurrentB[currentCalibrationStateBL]) /
-             result.calibrationStateVoltage[currentCalibrationStateBL]);
+        (FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateBH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateBH] +
+         FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateBL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateBL]);
     const float yACH = 0.5f *
-        (FABS(result.calibrationStateCurrentA[currentCalibrationStateCH]) /
-             result.calibrationStateVoltage[currentCalibrationStateCH] +
-         FABS(result.calibrationStateCurrentA[currentCalibrationStateCL]) /
-             result.calibrationStateVoltage[currentCalibrationStateCL]);
+        (FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateCH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateCH] +
+         FABS(calibration.stateCurrentA[
+                  calibratorCurrentCalibrationStateCL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateCL]);
     const float yBCH = 0.5f *
-        (FABS(result.calibrationStateCurrentB[currentCalibrationStateCH]) /
-             result.calibrationStateVoltage[currentCalibrationStateCH] +
-         FABS(result.calibrationStateCurrentB[currentCalibrationStateCL]) /
-             result.calibrationStateVoltage[currentCalibrationStateCL]);
+        (FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateCH]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateCH] +
+         FABS(calibration.stateCurrentB[
+                  calibratorCurrentCalibrationStateCL]) /
+             calibration.stateEffectiveVoltage[
+                 calibratorCurrentCalibrationStateCL]);
 
     constexpr float minimumConductance = 1e-6f;
     if(yAAH < minimumConductance || yBAH < minimumConductance ||
@@ -424,114 +627,861 @@ bool Calibrator::runCurrentAndEncoderCalibration(int32_t startAngleQ16)
     if(p0 <= 0.0f || zA <= 0.0f)
         return false;
 
-    result.currentGainRatioOffsetQ = q;
-    result.currentGainCorrectionA = correctionA;
-    result.currentGainCorrectionB = correctionB;
-    result.estimatedEffectivePhaseResistance[0] = zA;
-    result.estimatedEffectivePhaseResistance[1] = zB;
-    result.estimatedEffectivePhaseResistance[2] = zC;
+    calibration.currentGainRatioQ = q;
+    calibratorResult.adcGainCorrectionA = correctionA;
+    calibratorResult.adcGainCorrectionB = correctionB;
+    calibratorResult.estimatedEffectivePhaseResistance[0] = zA;
+    calibratorResult.estimatedEffectivePhaseResistance[1] = zB;
+    calibratorResult.estimatedEffectivePhaseResistance[2] = zC;
 
-    result.estimatedMotorResistance = (zA + zB + zC) / 3.0f;
+    calibratorResult.estimatedMotorResistance = (zA + zB + zC) / 3.0f;
 
-    if(result.estimatedMotorResistance > 0.0f)
+    if(calibratorResult.estimatedMotorResistance > 0.0f)
     {
-        result.phaseInconsistency =
-            (FABS(zA - result.estimatedMotorResistance) +
-             FABS(zB - result.estimatedMotorResistance) +
-             FABS(zC - result.estimatedMotorResistance)) /
-            result.estimatedMotorResistance / 3.0f;
+        calibratorResult.phaseResistanceInconsistency =
+            (FABS(zA - calibratorResult.estimatedMotorResistance) +
+             FABS(zB - calibratorResult.estimatedMotorResistance) +
+             FABS(zC - calibratorResult.estimatedMotorResistance)) /
+            calibratorResult.estimatedMotorResistance / 3.0f;
     }
 
     /* AH is at 0 degrees and CH is at 240 degrees in the continuous scan. */
     constexpr float AHToCHElectricalAngleQ16 = 2.0f * 65536.0f / 3.0f;
     const int32_t encoderDelta =
-        result.calibrationStateEncoderAccumulated[currentCalibrationStateCH] -
-        result.calibrationStateEncoderAccumulated[currentCalibrationStateAH];
-    result.encoderSign = encoderDelta > 0 ? 1 : -1;
+        calibration.stateEncoderAccumulatedQ16[
+            calibratorCurrentCalibrationStateCH] -
+        calibration.stateEncoderAccumulatedQ16[
+            calibratorCurrentCalibrationStateAH];
+    calibration.encoderDeltaQ16 = encoderDelta;
+
+    const int8_t rawEncoderDirection =
+        encoderDelta > 0 ? 1 : (encoderDelta < 0 ? -1 : 0);
+    const int8_t configuredEncoderDirection =
+        calibratorConfig.encoder->getConfig().electricAngleDirectionReverse
+            ? -1
+            : 1;
+    calibratorResult.estimatedEncoderDirection =
+        rawEncoderDirection * configuredEncoderDirection;
     if(encoderDelta != 0)
     {
-        result.estimatedEncoderRatio =
+        calibratorResult.estimatedElectricAngleReductionRatio =
             AHToCHElectricalAngleQ16 / FABS(static_cast<float>(encoderDelta));
-        const uint8_t measuredPolePairs =
-            static_cast<uint8_t>(result.estimatedEncoderRatio + 0.5f);
-        if(measuredPolePairs > 0 && measuredPolePairs <= maxPolePairs)
-            polePairs = measuredPolePairs;
     }
 
-    result.encoderZeroOffset = static_cast<uint16_t>(
+    calibratorResult.encoderZeroOffsetQ16 = static_cast<uint16_t>(
         static_cast<int32_t>(
-            result.calibrationStateEncoderRaw[currentCalibrationStateAH]) *
-        polePairs * result.encoderSign);
+            calibration.stateEncoderQ16[
+                calibratorCurrentCalibrationStateAH]) *
+        configuredEncoderDirection *
+        calibration.electricAngleReductionRatio);
 
     return true;
 }
 
-
-void Calibrator::recordEncoderError()
+static CalibratorFailureReason validateCalibrationPrerequisites()
 {
-    if(status.encoderRecordingStatus == 0 ||
-       nextEncoderErrorSampleIndex >= encoderSamplesPerElectricCycle * polePairs)
-        return;
+    CalibratorPhaseCurrentCalibrationStatus& calibration =
+        calibratorStatus.phaseCurrentCalibration;
 
-    const uint16_t sampleWidth = 65536 / encoderSamplesPerElectricCycle;
-    const uint16_t currentIndex = static_cast<uint16_t>(
-        FABS(status.currentAngle - actionStartAngle) / sampleWidth);
-    if(currentIndex <= nextEncoderErrorSampleIndex)
-        return;
+    calibration.encoderDirectionValid =
+        calibratorResult.estimatedEncoderDirection == 1;
+    if(!calibration.encoderDirectionValid)
+        return calibratorFailureEncoderDirectionMismatch;
 
-    const int8_t encoderSign = result.encoderSign == 0 ? 1 : result.encoderSign;
-    status.currentError = static_cast<int16_t>(
-        rawEncoderAccumulated * encoderSign - status.currentAngle / polePairs);
+    calibration.estimatedElectricAngleReductionRatio =
+        calibratorResult.estimatedElectricAngleReductionRatio;
+    constexpr float minimumRatioTolerance = 0.1f;
+    const float ratioTolerance = MAX(
+        minimumRatioTolerance,
+        calibratorConfig.electricAngleReductionRatio * 0.05f);
+    calibration.electricAngleReductionRatioValid =
+        calibration.estimatedElectricAngleReductionRatio > 0.0f &&
+        FABS(calibration.estimatedElectricAngleReductionRatio -
+             calibratorConfig.electricAngleReductionRatio) <=
+            ratioTolerance;
+    if(!calibration.electricAngleReductionRatioValid)
+        return calibratorFailureEstimatedEncoderRatioMismatch;
 
-    if(status.encoderRecordingStatus == 1)
+    float requiredBusVoltage = calibratorConfig.alignVoltage;
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+    requiredBusVoltage = MAX(
+        requiredBusVoltage,
+        calibratorConfig.encoderOffsetCalibrationAlignVoltage);
+#endif
+    requiredBusVoltage *= 1.05f;
+
+    calibration.minimumMeasuredBusVoltage =
+        calibration.stateMeasuredBusVoltage[
+            calibratorCurrentCalibrationStateAH];
+    for(uint8_t stateIndex = calibratorCurrentCalibrationStateCL;
+        stateIndex <= calibratorCurrentCalibrationStateBL;
+        stateIndex++)
     {
-        encoderErrors[nextEncoderErrorSampleIndex] = static_cast<int16_t>(status.currentError);
+        calibration.minimumMeasuredBusVoltage = MIN(
+            calibration.minimumMeasuredBusVoltage,
+            calibration.stateMeasuredBusVoltage[stateIndex]);
+    }
+
+    calibratorResult.minimumMeasuredBusVoltage =
+        calibration.minimumMeasuredBusVoltage;
+    calibration.supplyVoltageValid =
+        calibration.minimumMeasuredBusVoltage >= requiredBusVoltage;
+    if(!calibration.supplyVoltageValid)
+        return calibratorFailureSupplyVoltageTooLow;
+
+    return calibratorFailureNone;
+}
+
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+static bool applyRoughSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& calibration =
+        calibratorStatus.sinCosEncoder;
+    const float rangeA = calibration.roughRawAMax - calibration.roughRawAMin;
+    const float rangeB = calibration.roughRawBMax - calibration.roughRawBMin;
+    constexpr float minimumRange = 2.0f;
+    if(rangeA < minimumRange || rangeB < minimumRange)
+        return false;
+
+    calibration.roughAAmplitude = rangeA * 0.5f;
+    calibration.roughBAmplitude = rangeB * 0.5f;
+    calibration.roughAOffset =
+        (calibration.roughRawAMax + calibration.roughRawAMin) * 0.5f;
+    calibration.roughBOffset =
+        (calibration.roughRawBMax + calibration.roughRawBMin) * 0.5f;
+    calibration.roughAGain = 1.0f / calibration.roughAAmplitude;
+    calibration.roughBGain = 1.0f / calibration.roughBAmplitude;
+
+    Sensor::SinCosEncoder::SinCosEncoderCalibrationData calibrationData = {
+        .rawAOffset = calibration.roughAOffset,
+        .rawBOffset = calibration.roughBOffset,
+        .inverseGain = {
+            calibration.roughAGain, 0.0f,
+            0.0f, calibration.roughBGain,
+        },
+    };
+    sinCosEncoder->setCalibrationData(calibrationData);
+    calibration.roughCalibrationApplied = true;
+    return true;
+}
+
+static bool runSinCosEncoderRoughCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& calibration =
+        calibratorStatus.sinCosEncoder;
+    calibration.roughRawAMin = calibration.roughRawAMax =
+        static_cast<float>(sinCosEncoder->getRawA());
+    calibration.roughRawBMin = calibration.roughRawBMax =
+        static_cast<float>(sinCosEncoder->getRawB());
+
+    if(!runSinCosEncoderMotion(
+           false, calibratorSinCosEncoderRoughRotorRevolutions,
+           SinCosSamplingMode::RoughExtrema, sinCosEncoder))
+        return false;
+
+    return applyRoughSinCosEncoderCalibration(sinCosEncoder);
+}
+
+static void accumulateSinCosEncoderSample(
+    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& calibration =
+        calibratorStatus.sinCosEncoder;
+    const float sampleA = sinCosEncoder->getCalibratedA();
+    const float sampleB = sinCosEncoder->getCalibratedB();
+    calibration.sampleCount++;
+
+    if(!calibration.hasPreviousSample)
+    {
+        calibration.previousA = sampleA;
+        calibration.previousB = sampleB;
+        calibration.hasPreviousSample = true;
+        return;
+    }
+
+    const float deltaA =
+        sampleA - calibration.previousA;
+    const float deltaB =
+        sampleB - calibration.previousB;
+    const float weight = sqrtf(deltaA * deltaA + deltaB * deltaB);
+    constexpr float minimumArcLength = 1e-5f;
+    if(weight > minimumArcLength)
+    {
+        const float midpointA =
+            0.5f * (calibration.previousA + sampleA);
+        const float midpointB =
+            0.5f * (calibration.previousB + sampleB);
+        calibration.arcLength += weight;
+        calibration.weightedSumA += weight * midpointA;
+        calibration.weightedSumB += weight * midpointB;
+        calibration.weightedSumAA +=
+            weight * midpointA * midpointA;
+        calibration.weightedSumAB +=
+            weight * midpointA * midpointB;
+        calibration.weightedSumBB +=
+            weight * midpointB * midpointB;
+    }
+
+    calibration.previousA = sampleA;
+    calibration.previousB = sampleB;
+}
+
+static bool runSinCosEncoderMotion(
+    bool reverse,
+    uint8_t rotorRevolutions,
+    SinCosSamplingMode samplingMode,
+    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& calibration =
+        calibratorStatus.sinCosEncoder;
+
+    calibratorMotionControllerInput = {};
+    calibratorMotionControllerInput.motionControlMode =
+        MotionController::MotionControlMode::SpeedToOpenLoopVoltageControl;
+    calibratorMotionControllerInput.targetUq = 0.0f;
+    calibratorMotionControllerInput.targetUd =
+        calibratorConfig.alignVoltage;
+    calibratorMotionControllerInput.targetVelocity = 0.0f;
+
+    if(!publishControl() || !waitForNextFeedback())
+        return false;
+
+    calibration.motionPhase = calibratorSinCosEncoderMotionAccelerating;
+    calibration.motionTick = 0;
+    calibration.targetEncoderDeltaQ16 =
+        getEncoderDeltaQ16ForRotorRevolutions(rotorRevolutions);
+    calibration.lastEncoderQ16 = calibratorFeedback.Q16_rawEncoder;
+    calibration.cruiseEncoderDeltaQ16 = 0;
+    calibration.commandedRotorVelocity = 0.0f;
+    bool passCompleted = false;
+
+    for(uint32_t tick = 0;
+        tick < calibratorSinCosEncoderPassTimeoutTicks;
+        tick++)
+    {
+        calibration.motionTick = tick;
+        float nextRotorVelocity = calibration.commandedRotorVelocity;
+        if(calibration.motionPhase ==
+           calibratorSinCosEncoderMotionAccelerating)
+        {
+            nextRotorVelocity = MIN(
+                calibration.commandedRotorVelocity +
+                    calibratorSinCosEncoderAcceleration *
+                        calibratorSinCosEncoderFeedbackPeriod,
+                calibratorSinCosEncoderTargetRotorVelocity);
+            if(nextRotorVelocity >=
+               calibratorSinCosEncoderTargetRotorVelocity)
+            {
+                nextRotorVelocity =
+                    calibratorSinCosEncoderTargetRotorVelocity;
+                calibration.motionPhase =
+                    calibratorSinCosEncoderMotionCruising;
+                calibration.cruiseEncoderDeltaQ16 = 0;
+                if(samplingMode == SinCosSamplingMode::CalibratedMoments)
+                    calibration.hasPreviousSample = false;
+            }
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionCruising)
+        {
+            nextRotorVelocity =
+                calibratorSinCosEncoderTargetRotorVelocity;
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionDecelerating)
+        {
+            nextRotorVelocity = MAX(
+                calibration.commandedRotorVelocity -
+                    calibratorSinCosEncoderAcceleration *
+                        calibratorSinCosEncoderFeedbackPeriod,
+                0.0f);
+            if(nextRotorVelocity <= 0.0f)
+            {
+                nextRotorVelocity = 0.0f;
+                calibration.motionPhase =
+                    calibratorSinCosEncoderMotionStopped;
+            }
+        }
+
+        calibration.commandedRotorVelocity = nextRotorVelocity;
+        const float commandedOutputVelocity =
+            getOpenLoopVelocityForRotorVelocity(
+                calibration.commandedRotorVelocity);
+        calibratorMotionControllerInput.targetVelocity =
+            reverse ? -commandedOutputVelocity : commandedOutputVelocity;
+
+        if(!publishControl() || !waitForNextFeedback())
+            return false;
+
+        calibration.lastRawA = sinCosEncoder->getRawA();
+        calibration.lastRawB = sinCosEncoder->getRawB();
+        calibration.lastCalibratedA = sinCosEncoder->getCalibratedA();
+        calibration.lastCalibratedB = sinCosEncoder->getCalibratedB();
+
+        const int16_t rawEncoderDelta = static_cast<int16_t>(
+            calibratorFeedback.Q16_rawEncoder - calibration.lastEncoderQ16);
+        calibration.lastEncoderQ16 = calibratorFeedback.Q16_rawEncoder;
+
+        if(calibration.motionPhase ==
+           calibratorSinCosEncoderMotionCruising)
+        {
+            calibration.cruiseEncoderDeltaQ16 += rawEncoderDelta;
+            if(samplingMode == SinCosSamplingMode::RoughExtrema)
+            {
+                calibration.roughRawAMin = MIN(
+                    calibration.roughRawAMin,
+                    static_cast<float>(calibration.lastRawA));
+                calibration.roughRawAMax = MAX(
+                    calibration.roughRawAMax,
+                    static_cast<float>(calibration.lastRawA));
+                calibration.roughRawBMin = MIN(
+                    calibration.roughRawBMin,
+                    static_cast<float>(calibration.lastRawB));
+                calibration.roughRawBMax = MAX(
+                    calibration.roughRawBMax,
+                    static_cast<float>(calibration.lastRawB));
+            }
+            else if(samplingMode == SinCosSamplingMode::CalibratedMoments)
+            {
+                accumulateSinCosEncoderSample(sinCosEncoder);
+            }
+
+            const uint32_t accumulatedMagnitude = static_cast<uint32_t>(
+                calibration.cruiseEncoderDeltaQ16 >= 0
+                    ? calibration.cruiseEncoderDeltaQ16
+                    : -calibration.cruiseEncoderDeltaQ16);
+            if(accumulatedMagnitude >= calibration.targetEncoderDeltaQ16)
+            {
+                calibration.motionPhase =
+                    calibratorSinCosEncoderMotionDecelerating;
+            }
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionStopped)
+        {
+            passCompleted = true;
+            break;
+        }
+    }
+
+    calibratorMotionControllerInput.targetVelocity = 0.0f;
+    calibration.commandedRotorVelocity = 0.0f;
+    calibration.motionPhase = calibratorSinCosEncoderMotionStopped;
+    if(!publishControl() ||
+       !delayFeedbackTicks(calibratorSinCosEncoderSettleTicks))
+        return false;
+
+    return passCompleted;
+}
+
+static bool measureSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& calibration =
+        calibratorStatus.sinCosEncoder;
+    calibration.sampleCount = 0;
+    calibration.arcLength = 0.0f;
+    calibration.weightedSumA = 0.0f;
+    calibration.weightedSumB = 0.0f;
+    calibration.weightedSumAA = 0.0f;
+    calibration.weightedSumAB = 0.0f;
+    calibration.weightedSumBB = 0.0f;
+    calibration.previousA = 0.0f;
+    calibration.previousB = 0.0f;
+    calibration.hasPreviousSample = false;
+    calibration.meanA = 0.0f;
+    calibration.meanB = 0.0f;
+    calibration.covarianceAA = 0.0f;
+    calibration.covarianceAB = 0.0f;
+    calibration.covarianceBB = 0.0f;
+    calibration.covarianceLambdaMax = 0.0f;
+    calibration.covarianceLambdaMin = 0.0f;
+    calibration.residualAxisRatio = 0.0f;
+
+    if(!runSinCosEncoderMotion(
+           false, calibratorSinCosEncoderRotorRevolutions,
+           SinCosSamplingMode::CalibratedMoments,
+           sinCosEncoder) ||
+       !runSinCosEncoderMotion(
+           true, calibratorSinCosEncoderRotorRevolutions,
+           SinCosSamplingMode::CalibratedMoments,
+           sinCosEncoder))
+        return false;
+
+    constexpr uint32_t minimumSampleCount =
+        calibratorSinCosEncoderRotorRevolutionCount * 64U;
+    if(calibration.sampleCount < minimumSampleCount ||
+       calibration.arcLength <= 0.0f)
+        return false;
+
+    const float sampleWeight = calibration.arcLength;
+    calibration.meanA = calibration.weightedSumA / sampleWeight;
+    calibration.meanB = calibration.weightedSumB / sampleWeight;
+    calibration.covarianceAA =
+        calibration.weightedSumAA / sampleWeight -
+        calibration.meanA * calibration.meanA;
+    calibration.covarianceBB =
+        calibration.weightedSumBB / sampleWeight -
+        calibration.meanB * calibration.meanB;
+    calibration.covarianceAB =
+        calibration.weightedSumAB / sampleWeight -
+        calibration.meanA * calibration.meanB;
+
+    const float covarianceTrace =
+        calibration.covarianceAA + calibration.covarianceBB;
+    const float covarianceDiscriminant = sqrtf(
+        (calibration.covarianceAA - calibration.covarianceBB) *
+            (calibration.covarianceAA - calibration.covarianceBB) +
+        4.0f * calibration.covarianceAB * calibration.covarianceAB);
+    calibration.covarianceLambdaMax =
+        (covarianceTrace + covarianceDiscriminant) * 0.5f;
+    calibration.covarianceLambdaMin =
+        (covarianceTrace - covarianceDiscriminant) * 0.5f;
+    constexpr float minimumEigenvalue = 1e-6f;
+    constexpr float maximumAxisRatio = 25.0f;
+    if(calibration.covarianceLambdaMin <= minimumEigenvalue)
+        return false;
+    calibration.residualAxisRatio =
+        calibration.covarianceLambdaMax /
+        calibration.covarianceLambdaMin;
+    if(calibration.residualAxisRatio > maximumAxisRatio)
+        return false;
+
+    const float matrixAngle =
+        0.5f * atan2f(
+            2.0f * calibration.covarianceAB,
+            calibration.covarianceAA - calibration.covarianceBB);
+    const float matrixCos = cosf(matrixAngle);
+    const float matrixSin = sinf(matrixAngle);
+    const float inverseSqrtMax =
+        1.0f / sqrtf(2.0f * calibration.covarianceLambdaMax);
+    const float inverseSqrtMin =
+        1.0f / sqrtf(2.0f * calibration.covarianceLambdaMin);
+
+    calibration.residualInverseGain[0] =
+        inverseSqrtMax * matrixCos * matrixCos +
+        inverseSqrtMin * matrixSin * matrixSin;
+    calibration.residualInverseGain[1] =
+        (inverseSqrtMax - inverseSqrtMin) *
+        matrixCos * matrixSin;
+    calibration.residualInverseGain[2] =
+        calibration.residualInverseGain[1];
+    calibration.residualInverseGain[3] =
+        inverseSqrtMax * matrixSin * matrixSin +
+        inverseSqrtMin * matrixCos * matrixCos;
+    return true;
+}
+
+static bool applySinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    CalibratorSinCosEncoderStatus& status =
+        calibratorStatus.sinCosEncoder;
+    const Sensor::SinCosEncoder::SinCosEncoderCalibrationData current =
+        sinCosEncoder->getCalibrationData();
+    const float determinant =
+        current.inverseGain[0] * current.inverseGain[3] -
+        current.inverseGain[1] * current.inverseGain[2];
+    const float frobeniusSquared =
+        current.inverseGain[0] * current.inverseGain[0] +
+        current.inverseGain[1] * current.inverseGain[1] +
+        current.inverseGain[2] * current.inverseGain[2] +
+        current.inverseGain[3] * current.inverseGain[3];
+    constexpr float minimumRelativeDeterminant = 1e-4f;
+    if(frobeniusSquared <= 0.0f ||
+       FABS(determinant) <=
+           0.5f * minimumRelativeDeterminant * frobeniusSquared)
+    {
+        return false;
+    }
+
+    Sensor::SinCosEncoder::SinCosEncoderCalibrationData calibrationData = {
+        .rawAOffset =
+            current.rawAOffset +
+            (current.inverseGain[3] *
+                 status.meanA -
+             current.inverseGain[1] *
+                 status.meanB) /
+                determinant,
+        .rawBOffset =
+            current.rawBOffset +
+            (-current.inverseGain[2] *
+                 status.meanA +
+             current.inverseGain[0] *
+                 status.meanB) /
+                determinant,
+        .inverseGain = {
+            status.residualInverseGain[0] *
+                    current.inverseGain[0] +
+                status.residualInverseGain[1] *
+                    current.inverseGain[2],
+            status.residualInverseGain[0] *
+                    current.inverseGain[1] +
+                status.residualInverseGain[1] *
+                    current.inverseGain[3],
+            status.residualInverseGain[2] *
+                    current.inverseGain[0] +
+                status.residualInverseGain[3] *
+                    current.inverseGain[2],
+            status.residualInverseGain[2] *
+                    current.inverseGain[1] +
+                status.residualInverseGain[3] *
+                    current.inverseGain[3],
+        },
+    };
+    sinCosEncoder->setCalibrationData(calibrationData);
+
+    calibratorResult.sinCosEncoderCalibrated = true;
+    calibratorResult.sinCosEncoderRawAOffset = calibrationData.rawAOffset;
+    calibratorResult.sinCosEncoderRawBOffset = calibrationData.rawBOffset;
+    calibratorResult.sinCosEncoderInverseGain[0] =
+        calibrationData.inverseGain[0];
+    calibratorResult.sinCosEncoderInverseGain[1] =
+        calibrationData.inverseGain[1];
+    calibratorResult.sinCosEncoderInverseGain[2] =
+        calibrationData.inverseGain[2];
+    calibratorResult.sinCosEncoderInverseGain[3] =
+        calibrationData.inverseGain[3];
+    calibratorResult.sinCosEncoderResidualAxisRatio =
+        status.residualAxisRatio;
+    return true;
+}
+
+static bool runSinCosEncoderCalibration(
+    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+{
+    if(sinCosEncoder == nullptr ||
+       !measureSinCosEncoderCalibration(sinCosEncoder))
+        return false;
+
+    return applySinCosEncoderCalibration(sinCosEncoder);
+}
+
+static bool measureAverageElectricAngleQ16(uint16_t& averageQ16)
+{
+    CalibratorEncoderCompensationStatus& calibration =
+        calibratorStatus.encoderCompensation;
+
+    const uint16_t referenceQ16 = calibratorFeedback.Q16_electricAngle;
+    int32_t deltaSumQ16 = 0;
+    uint16_t validSampleCount = 0;
+    for(uint16_t sample = 0;
+        sample < calibratorEncoderZeroAverageSamples;
+        sample++)
+    {
+        if(!waitForNextFeedback())
+            return false;
+
+        int32_t deltaQ16 =
+            static_cast<int32_t>(calibratorFeedback.Q16_electricAngle) -
+            static_cast<int32_t>(referenceQ16);
+        if(deltaQ16 > INT16_MAX)
+            deltaQ16 -= 65536;
+        else if(deltaQ16 < INT16_MIN)
+            deltaQ16 += 65536;
+        deltaSumQ16 += deltaQ16;
+        validSampleCount++;
+    }
+
+    if(validSampleCount == 0)
+        return false;
+
+    const int32_t averageDeltaQ16 =
+        deltaSumQ16 / validSampleCount;
+    averageQ16 = static_cast<uint16_t>(
+        static_cast<int32_t>(referenceQ16) + averageDeltaQ16);
+
+    calibration.electricAngleReferenceQ16 = referenceQ16;
+    calibration.electricAngleDeltaSumQ16 = deltaSumQ16;
+    calibration.electricAngleSampleCount = validSampleCount;
+    return true;
+}
+
+static CalibratorFailureReason calibrateEncoderElectricAngleZero()
+{
+    CalibratorEncoderCompensationStatus& calibration =
+        calibratorStatus.encoderCompensation;
+    calibratorConfig.encoder->setCompensationEnabled(false);
+
+    if(!moveOpenLoopTo(0, calibratorConfig.encoderOffsetCalibrationAlignVoltage,
+                       200) ||
+       !delayFeedbackTicks(calibratorEncoderZeroSettleTicks))
+        return calibratorFailureEncoderZeroCalibration;
+
+    uint16_t averageElectricAngleQ16 = 0;
+    if(!measureAverageElectricAngleQ16(averageElectricAngleQ16))
+        return calibratorFailureEncoderZeroCalibration;
+
+    calibration.electricAngleBeforeZeroQ16 =
+        averageElectricAngleQ16;
+    const uint16_t newElectricAngleZeroOffsetQ16 =
+        calibratorConfig.encoder->getConfig().electricAngleZeroOffsetQ16 +
+        averageElectricAngleQ16;
+    calibratorConfig.encoder->setElectricAngleZeroOffsetQ16(
+        newElectricAngleZeroOffsetQ16);
+
+    if(!measureAverageElectricAngleQ16(averageElectricAngleQ16))
+        return calibratorFailureEncoderZeroCalibration;
+
+    calibration.electricAngleAfterZeroQ16 = averageElectricAngleQ16;
+    calibration.appliedElectricAngleZeroOffsetQ16 =
+        calibratorConfig.encoder->getConfig().electricAngleZeroOffsetQ16;
+
+    const int32_t signedAverageErrorQ16 =
+        static_cast<int16_t>(averageElectricAngleQ16);
+    if(FABS(signedAverageErrorQ16) >
+       calibratorEncoderZeroMaxAverageErrorQ16)
+        return calibratorFailureEncoderZeroTolerance;
+
+    calibration.electricAngleZeroCalibrated = true;
+
+    calibratorResult.encoderZeroOffsetQ16 =
+        calibration.appliedElectricAngleZeroOffsetQ16;
+
+    calibratorConfig.motionController->resetOpenLoopAngle();
+    return calibratorFailureNone;
+}
+
+static void accumulateEncoderCompensationSample(bool reverse)
+{
+    CalibratorEncoderCompensationStatus& calibration =
+        calibratorStatus.encoderCompensation;
+
+    const uint16_t measuredEncoderQ16 =
+        calibratorFeedback.Q16_encoder;
+    const uint16_t expectedElectricAngleQ16 =
+        static_cast<uint16_t>(calibration.openLoopAngleQ16);
+    const uint16_t measuredElectricAngleQ16 =
+        calibratorFeedback.Q16_electricAngle;
+
+    int32_t electricErrorQ16 =
+        static_cast<int32_t>(measuredElectricAngleQ16) -
+        static_cast<int32_t>(expectedElectricAngleQ16);
+    if(electricErrorQ16 > INT16_MAX)
+        electricErrorQ16 -= 65536;
+    else if(electricErrorQ16 < INT16_MIN)
+        electricErrorQ16 += 65536;
+
+    const int32_t ratioQ16 =
+        calibratorConfig.electricAngleReductionRatio;
+    const int32_t encoderOffsetQ16 =
+        (electricErrorQ16 >= 0
+             ? electricErrorQ16 + ratioQ16 / 2
+             : electricErrorQ16 - ratioQ16 / 2) /
+        ratioQ16;
+
+    const uint8_t tableIndex = measuredEncoderQ16 >> 10;
+    if(reverse)
+    {
+        calibration.reverseErrorSumQ16[tableIndex] += encoderOffsetQ16;
+        calibration.reverseSampleCount[tableIndex]++;
     }
     else
     {
-        const uint16_t reverseIndex =
-            encoderSamplesPerElectricCycle * polePairs - nextEncoderErrorSampleIndex - 1;
-        encoderErrors[reverseIndex] =
-            static_cast<int16_t>(encoderErrors[reverseIndex] + status.currentError);
+        calibration.forwardErrorSumQ16[tableIndex] += encoderOffsetQ16;
+        calibration.forwardSampleCount[tableIndex]++;
     }
-    nextEncoderErrorSampleIndex++;
+    calibration.sampleCount++;
 }
 
-void Calibrator::calculateEncoderCompensation()
+static bool runEncoderCompensationMotion(
+    bool reverse,
+    int32_t targetOpenLoopAngleQ16,
+    bool sampleCalibrationError)
 {
-    const uint16_t sampleCount = encoderSamplesPerElectricCycle * polePairs;
-    for(uint16_t i = 0; i < sampleCount; i++)
-        encoderErrors[i] = encoderErrors[i] / 2;
+    CalibratorEncoderCompensationStatus& calibration =
+        calibratorStatus.encoderCompensation;
 
-    for(uint16_t i = 0; i < sampleCount; i++)
+    calibratorMotionControllerInput = {};
+    calibratorMotionControllerInput.motionControlMode =
+        MotionController::MotionControlMode::SpeedToOpenLoopVoltageControl;
+    calibratorMotionControllerInput.targetUq = 0.0f;
+    calibratorMotionControllerInput.targetUd =
+        calibratorConfig.encoderOffsetCalibrationAlignVoltage;
+    calibratorMotionControllerInput.targetVelocity = 0.0f;
+
+    if(!publishControl() || !waitForNextFeedback())
+        return false;
+
+    calibration.motionPhase = calibratorSinCosEncoderMotionAccelerating;
+    calibration.motionTick = 0;
+    calibration.commandedRotorVelocity = 0.0f;
+    calibration.targetRotorVelocity =
+        calibratorEncoderCompensationRotorVelocity;
+    bool targetReached = false;
+    bool stopReached = false;
+
+    for(uint32_t tick = 0;
+        tick < calibratorEncoderCompensationTimeoutTicks;
+        tick++)
     {
-        float sum = 0.0f;
-        for(uint16_t j = 0; j < encoderSamplesPerElectricCycle; j++)
-            sum += getRawEncoderError(i + j);
-        filteredEncoderErrors[(i + encoderSamplesPerElectricCycle / 2) % sampleCount] =
-            sum / encoderSamplesPerElectricCycle;
+        calibration.motionTick = tick;
+        calibration.openLoopAngleQ16 =
+            calibratorConfig.motionController->getOpenLoopAngle();
+
+        float nextRotorVelocity = calibration.commandedRotorVelocity;
+        if(calibration.motionPhase ==
+           calibratorSinCosEncoderMotionAccelerating)
+        {
+            nextRotorVelocity = MIN(
+                calibration.commandedRotorVelocity +
+                    calibratorEncoderCompensationAcceleration *
+                        calibratorSinCosEncoderFeedbackPeriod,
+                calibratorEncoderCompensationRotorVelocity);
+            if(nextRotorVelocity >=
+               calibratorEncoderCompensationRotorVelocity)
+            {
+                nextRotorVelocity =
+                    calibratorEncoderCompensationRotorVelocity;
+                calibration.motionPhase =
+                    calibratorSinCosEncoderMotionCruising;
+            }
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionCruising)
+        {
+            nextRotorVelocity =
+                calibratorEncoderCompensationRotorVelocity;
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionDecelerating)
+        {
+            nextRotorVelocity = MAX(
+                calibration.commandedRotorVelocity -
+                    calibratorEncoderCompensationAcceleration *
+                        calibratorSinCosEncoderFeedbackPeriod,
+                0.0f);
+            if(nextRotorVelocity <= 0.0f)
+            {
+                nextRotorVelocity = 0.0f;
+                calibration.motionPhase =
+                    calibratorSinCosEncoderMotionStopped;
+            }
+        }
+
+        calibration.commandedRotorVelocity = nextRotorVelocity;
+        const float commandedOutputVelocity =
+            getOpenLoopVelocityForRotorVelocity(nextRotorVelocity);
+        calibratorMotionControllerInput.targetVelocity =
+            reverse ? -commandedOutputVelocity : commandedOutputVelocity;
+
+        if(!publishControl() || !waitForNextFeedback())
+            return false;
+
+        calibration.openLoopAngleQ16 =
+            calibratorConfig.motionController->getOpenLoopAngle();
+
+        if(sampleCalibrationError &&
+           calibration.motionPhase ==
+               calibratorSinCosEncoderMotionCruising &&
+           calibration.openLoopAngleQ16 >= calibration.measureStartQ16 &&
+           calibration.openLoopAngleQ16 <= calibration.measureEndQ16)
+        {
+            accumulateEncoderCompensationSample(reverse);
+        }
+
+        if(!targetReached &&
+           ((!reverse &&
+             calibration.openLoopAngleQ16 >= targetOpenLoopAngleQ16) ||
+            (reverse &&
+             calibration.openLoopAngleQ16 <= targetOpenLoopAngleQ16)))
+        {
+            targetReached = true;
+            calibration.motionPhase =
+                calibratorSinCosEncoderMotionDecelerating;
+        }
+        else if(calibration.motionPhase ==
+                calibratorSinCosEncoderMotionStopped)
+        {
+            stopReached = true;
+            break;
+        }
     }
 
-    for(uint8_t tableIndex = 0; tableIndex < 64; tableIndex++)
-    {
-        const uint16_t sampleIndex = sampleCount * tableIndex / 64;
-        float sum = 0.0f;
-        for(uint16_t j = 0; j < encoderSamplesPerElectricCycle / 2; j++)
-            sum += filteredEncoderErrors[(sampleIndex + j) % sampleCount];
+    calibratorMotionControllerInput.targetVelocity = 0.0f;
+    calibration.commandedRotorVelocity = 0.0f;
+    if(!publishControl() ||
+       !delayFeedbackTicks(calibratorEncoderCompensationSettleTicks))
+        return false;
 
-        const float compensation = sum / encoderSamplesPerElectricCycle * 2.0f;
-        int32_t value = static_cast<int32_t>(compensation);
-        if(value > INT16_MAX) value = INT16_MAX;
-        if(value < INT16_MIN) value = INT16_MIN;
-        result.encoderCompensationTable[tableIndex] = static_cast<int16_t>(value);
-    }
-
-    result.encoderCompensationGain = 1;
+    return targetReached && stopReached;
 }
 
-float Calibrator::getRawEncoderError(uint16_t index) const
+static bool calibrateEncoderCompensationTable()
 {
-    const uint16_t sampleCount = encoderSamplesPerElectricCycle * polePairs;
-    return encoderErrors[index % sampleCount];
+    CalibratorEncoderCompensationStatus& calibration =
+        calibratorStatus.encoderCompensation;
+
+    calibration.sampleCount = 0;
+    for(uint8_t i = 0; i < 64; i++)
+    {
+        calibration.forwardSampleCount[i] = 0;
+        calibration.reverseSampleCount[i] = 0;
+        calibration.forwardErrorSumQ16[i] = 0;
+        calibration.reverseErrorSumQ16[i] = 0;
+        calibration.combinedTableQ16[i] = 0;
+    }
+
+    calibratorConfig.encoder->setCompensationEnabled(false);
+    calibratorConfig.motionController->resetOpenLoopAngle();
+
+    calibration.measureStartQ16 = 0;
+    calibration.measureEndQ16 =
+        getOpenLoopDeltaQ16ForRotorRevolutions(1.0f);
+
+    calibration.calibrationPass = 0;
+    calibration.preRollTargetQ16 =
+        -getOpenLoopDeltaQ16ForRotorRevolutions(
+            calibratorEncoderCompensationPreRollRotorRevolutions);
+    if(!runEncoderCompensationMotion(
+           true, calibration.preRollTargetQ16, false) ||
+       !runEncoderCompensationMotion(
+           false, calibration.measureEndQ16, true))
+        return false;
+
+    calibration.calibrationPass = 1;
+    calibration.preRollTargetQ16 =
+        calibratorConfig.motionController->getOpenLoopAngle() +
+        getOpenLoopDeltaQ16ForRotorRevolutions(
+            calibratorEncoderCompensationPreRollRotorRevolutions);
+    if(!runEncoderCompensationMotion(
+           false, calibration.preRollTargetQ16, false) ||
+       !runEncoderCompensationMotion(true, 0, true))
+        return false;
+
+    for(uint8_t i = 0; i < 64; i++)
+    {
+        if(calibration.forwardSampleCount[i] == 0 ||
+           calibration.reverseSampleCount[i] == 0)
+            return false;
+
+        const int32_t forwardMeanQ16 =
+            calibration.forwardErrorSumQ16[i] /
+            calibration.forwardSampleCount[i];
+        const int32_t reverseMeanQ16 =
+            calibration.reverseErrorSumQ16[i] /
+            calibration.reverseSampleCount[i];
+        int32_t combinedQ16 =
+            (forwardMeanQ16 + reverseMeanQ16) / 2;
+        if(combinedQ16 > INT16_MAX)
+            combinedQ16 = INT16_MAX;
+        else if(combinedQ16 < INT16_MIN)
+            combinedQ16 = INT16_MIN;
+
+        calibration.combinedTableQ16[i] =
+            static_cast<int16_t>(combinedQ16);
+        calibratorResult.encoderCompensationTableQ16[i] =
+            calibration.combinedTableQ16[i];
+    }
+
+    calibratorConfig.encoder->setCompensationTable(
+        calibratorResult.encoderCompensationTableQ16);
+    calibratorConfig.encoder->setCompensationEnabled(true);
+    calibration.compensationTableCalibrated = true;
+    calibratorResult.encoderCompensationCalibrated = true;
+    return true;
 }
-} // namespace Control
+#endif
+} // namespace Control::Calibrator

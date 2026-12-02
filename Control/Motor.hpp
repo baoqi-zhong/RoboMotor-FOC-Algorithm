@@ -245,8 +245,6 @@ inline void MotorController::generateSnapshot()
     feedbackSnapshot.rawIA = adc.analogValues.rawIA;
     feedbackSnapshot.rawIB = adc.analogValues.rawIB;
     feedbackSnapshot.rawIC = adc.analogValues.rawIC;
-    feedbackSnapshot.rawHallA = adc.analogValues.rawHallA;
-    feedbackSnapshot.rawHallB = adc.analogValues.rawHallB;
     feedbackSnapshot.measuredIA = adc.analogValues.measuredIA;
     feedbackSnapshot.measuredIB = adc.analogValues.measuredIB;
     feedbackSnapshot.measuredIC = adc.analogValues.measuredIC;

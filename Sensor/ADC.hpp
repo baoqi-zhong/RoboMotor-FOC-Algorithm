@@ -41,8 +41,6 @@ struct AnalogValues
     uint16_t rawIB      = 0;
     uint16_t rawIC      = 0;
     uint16_t rawVbus    = 0;
-    uint16_t rawHallA   = 0;
-    uint16_t rawHallB   = 0;
 
     float measuredIA    = 0.0f;
     float measuredIB    = 0.0f;
@@ -62,7 +60,6 @@ public:
 
     void updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB, uint16_t rawIC);
     void updateRawVbus(uint16_t rawVbus);
-    void updateRawHall(uint16_t rawHallA, uint16_t rawHallB);
 
     void updatePhaseCurrent(float IA, float IB, float IC);
     void updateVbus(float Vbus);

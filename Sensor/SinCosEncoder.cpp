@@ -16,12 +16,15 @@
 namespace Sensor::SinCosEncoder
 {
 
-uint16_t SinCosEncoder::update(uint16_t rawA, uint16_t rawB)
+uint16_t SinCosEncoder::update(uint16_t rawA_, uint16_t rawB_)
 {
+    rawA = rawA_;
+    rawB = rawB_;
+
     const float centeredA =
-        static_cast<float>(rawA) - calibrationData.rawAOffset;
+        static_cast<float>(rawA_) - calibrationData.rawAOffset;
     const float centeredB =
-        static_cast<float>(rawB) - calibrationData.rawBOffset;
+        static_cast<float>(rawB_) - calibrationData.rawBOffset;
 
     calibratedA =
         calibrationData.inverseGain[0] * centeredA

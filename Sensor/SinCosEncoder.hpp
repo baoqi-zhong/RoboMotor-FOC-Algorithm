@@ -52,11 +52,23 @@ public:
      * If both calibrated channels are exactly zero, the previous angle is
      * returned until a valid signal is available.
      */
-    uint16_t update(uint16_t rawA, uint16_t rawB);
+    uint16_t update(uint16_t rawA_, uint16_t rawB_);
+
+    uint16_t getRawA() const { return rawA; }
+    uint16_t getRawB() const { return rawB; }
+    float getCalibratedA() const { return calibratedA; }
+    float getCalibratedB() const { return calibratedB; }
+    const SinCosEncoderCalibrationData& getCalibrationData() const
+    {
+        return calibrationData;
+    }
 
 private:
     SinCosEncoderCalibrationData calibrationData = {};
     uint16_t lastAngle = 0;
+
+    uint16_t rawA = 0;
+    uint16_t rawB = 0;
 
     float calibratedA = 0.0f;
     float calibratedB = 0.0f;
