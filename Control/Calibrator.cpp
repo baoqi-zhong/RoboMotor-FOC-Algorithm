@@ -13,6 +13,7 @@
 
 #include <math.h>
 
+#include "Config.hpp"
 #include "Math.hpp"
 
 /**
@@ -59,7 +60,8 @@ enum CurrentCalibrationStateIndex : uint8_t
 
 
 bool Calibrator::start(Motor::MotorFeedbackSnapshot& feedback_,
-                       Motor::MotorControlSnapshot& control_)
+                       Motor::MotorControlSnapshot& control_,
+                       Sensor::ADC::ADCCalibrationData& adcCalibrationData_)
 {
     feedbackSource = &feedback_;
     controlSink = &control_;
@@ -94,7 +96,15 @@ bool Calibrator::start(Motor::MotorFeedbackSnapshot& feedback_,
     if(polePairs == 0 || polePairs > maxPolePairs)
         polePairs = 7;
 
-    if(!runCurrentAndEncoderCalibration())
+    if(!runCurrentAndEncoderCalibration(status.currentAngle))
+        return fail();
+
+    adcCalibrationData_.IAGain *= result.currentGainCorrectionA;
+    adcCalibrationData_.IBGain *= result.currentGainCorrectionB;
+
+    /* Repeat the same scan with the corrected gains and keep only this result. */
+    result = CalibrationResult{};
+    if(!runCurrentAndEncoderCalibration(status.currentAngle))
         return fail();
 
     if(!moveOpenLoopTo(status.currentAngle, 0.0f, 200, false))
@@ -295,18 +305,19 @@ bool Calibrator::measureCurrentCalibrationState(uint8_t stateIndex,
     return true;
 }
 
-bool Calibrator::runCurrentAndEncoderCalibration()
+bool Calibrator::runCurrentAndEncoderCalibration(int32_t startAngleQ16)
 {
     for(uint8_t stateIndex = currentCalibrationStateAH;
         stateIndex <= currentCalibrationStateBL; stateIndex++)
     {
-        const int32_t angle = stateIndex * currentCalibrationAngleStep;
+        const int32_t angle =
+            startAngleQ16 + stateIndex * currentCalibrationAngleStep;
         if(!measureCurrentCalibrationState(stateIndex, angle))
             return false;
     }
 
     /* Finish the final 60 degrees so the voltage vector completes one full turn. */
-    if(!moveOpenLoopTo(6 * currentCalibrationAngleStep,
+    if(!moveOpenLoopTo(startAngleQ16 + 6 * currentCalibrationAngleStep,
                        currentCalibrationOpenLoopVoltage,
                        currentCalibrationTransitionTicks,
                        false))
@@ -397,8 +408,15 @@ bool Calibrator::runCurrentAndEncoderCalibration()
     if(a <= 0.0f || b <= 0.0f || q <= 0.0f)
         return false;
 
-    const float correctionA = 1.0f / sqrtf(q);
-    const float correctionB = sqrtf(q);
+#if USE_FAST_INV_SQRT
+    const float inverseSqrtQ = fastInvSquareRoot(q);
+    const float correctionA = inverseSqrtQ;
+    const float correctionB = q * inverseSqrtQ;
+#else
+    const float sqrtQ = sqrtf(q);
+    const float correctionA = 1.0f / sqrtQ;
+    const float correctionB = sqrtQ;
+#endif
     const float p0 = a + b + a * b;
     const float zA = (a + b) / (p0 * correctionA * yAAH);
     const float zB = b * zA;

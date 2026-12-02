@@ -12,6 +12,9 @@
 
 #pragma once
 
+#include "stdint.h"
+#include "string.h"
+
 inline constexpr float PI                          = 3.1415926f;
 inline constexpr float TWO_PI                      = 6.2831853f;
 inline constexpr float ONE_OVER_SQRT3              = 0.5773503f;
@@ -48,4 +51,20 @@ constexpr T MAX(T a, T b)
 constexpr float FMOD(float value, float divisor)
 {
     return value - static_cast<int>(value / divisor) * divisor;
+}
+
+inline float fastInvSquareRoot(float number)
+{
+    uint32_t i;
+    float x2, y;
+    constexpr float threehalfs = 1.5f;
+
+    x2 = number * 0.5f;
+    y  = number;
+    memcpy(&i, &y, sizeof(i));
+    i  = 0x5f3759dfU - (i >> 1);
+    memcpy(&y, &i, sizeof(y));
+    y  = y * (threehalfs - (x2 * y * y));
+
+    return y;
 }

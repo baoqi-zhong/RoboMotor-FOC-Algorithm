@@ -13,6 +13,7 @@
 
 #include "stdint.h"
 
+#include "ADC.hpp"
 #include "MotorSnapshot.hpp"
 #include "statisticsCalculator.hpp"
 
@@ -72,7 +73,8 @@ public:
      * with another motor's snapshots rebinds this instance.
      */
     bool start(Motor::MotorFeedbackSnapshot& feedback_,
-               Motor::MotorControlSnapshot& control_);
+               Motor::MotorControlSnapshot& control_,
+               Sensor::ADC::ADCCalibrationData& adcCalibrationData_);
 
     CalibratorStatus status = {};
     CalibrationResult result = {};
@@ -90,7 +92,7 @@ private:
     bool delayFeedbackTicks(uint16_t ticks);
     void recordEncoderError();
     bool measureCurrentCalibrationState(uint8_t stateIndex, int32_t angle);
-    bool runCurrentAndEncoderCalibration();
+    bool runCurrentAndEncoderCalibration(int32_t startAngleQ16);
     void calculateEncoderCompensation();
     float getRawEncoderError(uint16_t index) const;
 

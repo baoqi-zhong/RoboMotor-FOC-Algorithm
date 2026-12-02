@@ -11,13 +11,14 @@
  */
 #pragma once
 
+#include "Config.hpp"
 #include "Trigonometric.hpp"
 #include "IncrementalPID.hpp"
 #include "LPF.hpp"
 #include "Math.hpp"
 
+#include <math.h>
 #include "stdint.h"
-#include "string.h"
 
 namespace Control::FOC
 {
@@ -132,22 +133,6 @@ private:
     uint16_t outputAngle            = 0;
 };
 
-inline float fastInvSquareRoot(float number)
-{
-    uint32_t i;
-    float x2, y;
-    constexpr float threehalfs = 1.5f;
-
-    x2 = number * 0.5f;
-    y  = number;
-    memcpy(&i, &y, sizeof(i));
-    i  = 0x5f3759dfU - (i >> 1);
-    memcpy(&y, &i, sizeof(y));
-    y  = y * (threehalfs - (x2 * y * y));
-
-    return y;
-}
-
 inline FOCOutput& FOC::generateSVPWM(float Dalpha, float Dbeta)
 {
     uint32_t sector = 0;
@@ -156,7 +141,11 @@ inline FOCOutput& FOC::generateSVPWM(float Dalpha, float Dbeta)
     float scaleSquare = Dalpha * Dalpha + Dbeta * Dbeta;
     if(scaleSquare > 1.0f)
     {
+#if USE_FAST_INV_SQRT
         float scaleRatio = fastInvSquareRoot(scaleSquare);
+#else
+        float scaleRatio = 1.0f / sqrtf(scaleSquare);
+#endif
         Dalpha *= scaleRatio;
         Dbeta  *= scaleRatio;
     }
