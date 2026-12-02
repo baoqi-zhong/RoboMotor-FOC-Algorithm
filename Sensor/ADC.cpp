@@ -34,13 +34,6 @@ void ADC::updatePhaseCurrent(float IA, float IB, float IC)
     analogValues.measuredISum = IA + IB + IC;
 }
 
-void ADC::updatePhaseVoltage(float VA, float VB, float VC)
-{
-    analogValues.measuredVA = VA;
-    analogValues.measuredVB = VB;
-    analogValues.measuredVC = VC;
-}
-
 void ADC::updateVbus(float Vbus)
 {
     analogValues.Vbus = Vbus;
@@ -57,16 +50,15 @@ void ADC::updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB, uint16_t rawIC)
     analogValues.measuredISum = analogValues.measuredIA + analogValues.measuredIB + analogValues.measuredIC;
 }
 
-void ADC::updateRawPhaseVoltage(uint16_t rawVA, uint16_t rawVB, uint16_t rawVC)
-{
-    analogValues.measuredVA = (float)rawVA * adcCalibrationData.VAGain;
-    analogValues.measuredVB = (float)rawVB * adcCalibrationData.VBGain;
-    analogValues.measuredVC = (float)rawVC * adcCalibrationData.VCGain;
-}
-
 void ADC::updateRawVbus(uint16_t rawVbus)
 {
     analogValues.Vbus = (float)rawVbus * adcCalibrationData.VbusGain;
+}
+
+void ADC::updateRawHall(uint16_t rawHallA, uint16_t rawHallB)
+{
+    analogValues.rawHallA = rawHallA;
+    analogValues.rawHallB = rawHallB;
 }
 
 

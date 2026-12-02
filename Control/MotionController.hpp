@@ -30,6 +30,7 @@ enum class MotionControlMode : uint8_t
     OpenLoopVoltageControl,
     SpeedToOpenLoopVoltageControl,
     PositionSpeedToOpenLoopVoltageControl,
+    DirectDutyCycle,
 };
 
 enum class TorqueControlMode : uint8_t
@@ -65,6 +66,11 @@ struct MotionControllerInput
     uint16_t targetElectricAngleQ16 = 0;    /* Q16 electrical angle */
     float targetUq = 0.0f;                  /* V */
     float targetUd = 0.0f;                  /* V */
+
+    /* Direct duty-cycle mode */
+    float targetDutyA = 0.0f;
+    float targetDutyB = 0.0f;
+    float targetDutyC = 0.0f;
 };
 
 struct MotionControllerState
@@ -96,6 +102,8 @@ public:
     void run4KhzLoop();
     FOC::FOCOutput& runHighFreqLoop(bool sensingOnly);
 
+    MotionControllerConfig config;
+
 private:
     static bool isTorqueControlMode(MotionControlMode mode);
     int32_t outputPositionToOpenLoopAngle(float positionRad) const;
@@ -104,7 +112,6 @@ private:
     void updateOpenLoopSpeed();
     void updateOpenLoopPosition();
 
-    const MotionControllerConfig config;
     Sensor::Encoder& encoder;
     Sensor::ADC::ADC& adc;
 

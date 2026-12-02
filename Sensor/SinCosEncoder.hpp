@@ -57,6 +57,9 @@ public:
 private:
     SinCosEncoderCalibrationData calibrationData = {};
     uint16_t lastAngle = 0;
+
+    float calibratedA = 0.0f;
+    float calibratedB = 0.0f;
 };
 
 } // namespace Sensor::SinCosEncoder

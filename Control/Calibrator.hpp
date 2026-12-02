@@ -1,6 +1,6 @@
 /**
  * @file Calibrator.hpp
- * @brief Calibration status and step management definitions.
+ * @brief Blocking, binding-configurable motor calibration sequence.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -13,99 +13,103 @@
 
 #include "stdint.h"
 
+#include "MotorSnapshot.hpp"
+#include "statisticsCalculator.hpp"
+
 namespace Control
-{
-namespace Calibrator
 {
 struct CalibratorStatus
 {
-    /* Step Management */
-    int32_t currentAngle            = 0;        /* 定点数, 0~65535 对应 0~360度 */
-    int32_t actionStartAngle        = 0;        /* 定点数, 0~65535 对应 0~360度 */
-    float currentVoltage            = 0.0f;
-    float actionStartVoltage        = 0.0f;
-    uint8_t currentStepIndex        = 0;
-    uint16_t currentStepElapsedTime = 0;
-
-    /* 用于记录校准过程中采样的状态 */
-    float currentError              = 0.0f;
-    uint8_t encoderRecordingStatus  = 0;   /* 0: 没有记录, 1: 记录正圈, 2: 记录反圈 */
+    uint8_t phase                    = 0;
+    int32_t currentAngle             = 0;       /* Q16 electrical angle */
+    float currentVoltage             = 0.0f;
+    uint8_t encoderRecordingStatus   = 0;       /* 0: stopped, 1: forward, 2: reverse */
+    float currentError               = 0.0f;
+    float display[5]                 = {0.0f};
 };
-
-struct M3508_calibrationResult_t
-{
-    uint16_t currentRawHallA;
-    uint16_t currentRawHallB;
-
-    uint16_t maxRawHallA;
-    uint16_t minRawHallA;
-    uint16_t maxRawHallB;
-    uint16_t minRawHallB;
-
-    uint32_t accumulatedHallA;
-    uint32_t accumulatedHallB;
-    uint32_t numberOfSamples;
-
-    uint32_t averageRawHallA;
-    uint32_t averageRawHallB;
-    float HallAGain;
-    float HallBGain;
-};
-extern CalibratorStatus calibratorStatus;
-
 
 struct CalibrationResult
 {
-    /* 用于判断 TIM1_CH1/2/3 对应的电流传感器是否正确 */
-    uint8_t phaseXADCindex[3]      = {0};       /* 记录每个 TIM CH 对应的 ADC index, 用于判断 ADC 对应关系是否正确 */
-    int8_t phaseXCurrentSign[3]    = {0};       /* 1:极性正确, 不需要翻转; -1: 极性错误, 需要翻转. 记录每个 TIM CH 采样到的电流值的符号, 用于判断是否需要翻转电流采样极性 */
-    float phaseInconsistency        = 0.0f;     /* 百分比, 电机内阻与电流采样硬件误差造成的三通道不一致性, 用于判断采样电路和电机是否正常 */
+    uint8_t phaseXADCindex[3]       = {0};
+    bool phaseXCurrentSign[3]       = {false};
+    float phaseInconsistency        = 0.0f;
 
-    float estimatedMotorResistance  = 0.0f;
-    float estimatedMotorKV          = 0.0f;
-    float estimatedEncoderRatio     = 0.0f;     /* 估计的编码器减速比, 电角度 : 编码器角度 */
+    /* Current-loop calibration using the six active voltage vectors. */
+    float currentGainCorrectionA   = 1.0f;   /* calibrated current = measured current * correction */
+    float currentGainCorrectionB   = 1.0f;
+    float currentGainRatioOffsetQ  = 1.0f;   /* currentGainCorrectionB / currentGainCorrectionA */
+    /* State order matches the continuous scan: AH, CL, BH, AL, CH, BL. */
+    float calibrationStateVoltage[6]  = {0.0f};   /* effective high-low bridge voltage */
+    float calibrationStateCurrentA[6] = {0.0f};   /* signed nominal A using configured gain */
+    float calibrationStateCurrentB[6] = {0.0f};   /* signed nominal A using configured gain */
+    float calibrationStateCurrentC[6] = {0.0f};   /* reconstructed signed nominal A */
+    uint16_t calibrationStateEncoderRaw[6] = {0};
+    int32_t calibrationStateEncoderAccumulated[6] = {0};
 
-    int8_t encoderSign              = 0;        /* 1:编码器方向正确, 不需要翻转; -1: 编码器方向错误, 需要翻转 */
-    uint16_t encoderZeroOffset      = 0;        /* 编码器零点偏移 */
-    int16_t encoderBias[14]         = {0};
+    /* Phase resistance used by FOC, including MOSFET on-resistance. */
+    float estimatedEffectivePhaseResistance[3] = {0.0f};
+
+    float estimatedMotorResistance = 0.0f;
+    float estimatedMotorKV         = 0.0f;
+    float estimatedEncoderRatio    = 0.0f;
+
+    int8_t encoderSign                   = 0;
+    uint16_t encoderZeroOffset           = 0;
+    int16_t encoderCompensationTable[64] = {0};
+    int16_t encoderCompensationGain      = 1;
 };
 
-
-enum class CalibrateActionType : uint8_t
+class Calibrator
 {
-    /* Generic */
-    SLEEP = 0,
-    START,
-    MOVE_TO_POSITION,
-    START_FOC,
-    STOP_FOC,
-    END,
+public:
+    Calibrator() = default;
 
-    /* Step 1*/
-    RECORD_CURRENT_VALUES,              /* 记录三相电流 */
-    RECORD_ENCODER_VALUES,              /* 记录编码器原始值, 累计值等 */
-    CALCULATION_1,                      /* 根据 3 个记录的电流值计算电机相电阻 */
+    Calibrator(const Calibrator&) = delete;
+    Calibrator& operator=(const Calibrator&) = delete;
 
-    /* Step 2 */
-    FULL_CYCLE_ENCODER_CALIBRATION,     /* 移动到每个极对的位置记录磁编码器角度 */
-    RECORD_ENCODER_ERROR_START,         /* 记录编码器误差 */
-    RECORD_ENCODER_ERROR_START_REVERSE, /* 反转后记录编码器误差 */
-    RECORD_ENCODER_ERROR_END,           /* 记录编码器误差 */
-    CALCULATION_2,                      /* 根据正反转数据, 计算磁编码器校准值 */
-    SHOW_ENCODER_RESULT,
+    /*
+     * Bind to one motor and run one complete calibration. Calling start() again
+     * with another motor's snapshots rebinds this instance.
+     */
+    bool start(Motor::MotorFeedbackSnapshot& feedback_,
+               Motor::MotorControlSnapshot& control_);
+
+    CalibratorStatus status = {};
+    CalibrationResult result = {};
+
+    static constexpr uint8_t maxPolePairs = 16;
+    static constexpr uint16_t encoderSamplesPerElectricCycle = 128;
+
+private:
+    bool waitForMotorReady();
+    bool waitForNextFeedback();
+    bool publishControl();
+    void updateRawEncoderAccumulation();
+    bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs,
+                        bool recordEncoderError);
+    bool delayFeedbackTicks(uint16_t ticks);
+    void recordEncoderError();
+    bool measureCurrentCalibrationState(uint8_t stateIndex, int32_t angle);
+    bool runCurrentAndEncoderCalibration();
+    void calculateEncoderCompensation();
+    float getRawEncoderError(uint16_t index) const;
+
+    Motor::MotorFeedbackSnapshot* feedbackSource = nullptr;
+    Motor::MotorControlSnapshot* controlSink = nullptr;
+    Motor::MotorFeedbackSnapshot feedback = {};
+
+    uint8_t polePairs = 7;
+    uint16_t nextEncoderErrorSampleIndex = 0;
+    uint16_t lastRawEncoder = 0;
+    int32_t rawEncoderAccumulated = 0;
+    int32_t actionStartAngle = 0;
+
+    int16_t encoderErrors[encoderSamplesPerElectricCycle * maxPolePairs] = {0};
+    float filteredEncoderErrors[encoderSamplesPerElectricCycle * maxPolePairs] = {0.0f};
+
+    Utils::StatisticsCalculator calibrationVoltageStatistics;
+    Utils::StatisticsCalculator calibrationCurrentAStatistics;
+    Utils::StatisticsCalculator calibrationCurrentBStatistics;
+    Utils::StatisticsCalculator calibrationCurrentCStatistics;
 };
-
-struct CalibrateAction
-{
-    CalibrateActionType action;
-    int32_t angle;     // 角度单位: 定点数
-    float voltage;      // 0~24V
-    uint16_t duration;  // ms
-};
-
-void init();
-
-void update();
-
-} // namespace Calibrator
 } // namespace Control

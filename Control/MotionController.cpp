@@ -235,6 +235,15 @@ FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
             input.targetUq,
             input.targetUd);
 
+    case MotionControlMode::DirectDutyCycle:
+    {
+        FOC::FOCOutput& output = foc.getFOCOutput();
+        output.dutyA = CLAMP(input.targetDutyA, 0.0f, 1.0f);
+        output.dutyB = CLAMP(input.targetDutyB, 0.0f, 1.0f);
+        output.dutyC = CLAMP(input.targetDutyC, 0.0f, 1.0f);
+        return output;
+    }
+
     default:
         state.outputElectricAngleQ16 = input.targetElectricAngleQ16;
         return foc.voltageInverseTransform(

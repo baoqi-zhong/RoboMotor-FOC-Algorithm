@@ -198,7 +198,7 @@ void InterBoard_Decode(uint32_t CANId, uint8_t* rxBuffer)
         // 最后触发复位
         if(rxBuffer[1] & CONTROL_PACKET_TRIGGER_RESET_MASK)
         {
-            MotorStatus.triggerRecover = 1;
+            MotorStatus.triggerRecover = true;
         }
     }
 }

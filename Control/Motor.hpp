@@ -18,9 +18,9 @@
 #include "Encoder.hpp"
 #include "ErrorHandler.hpp"
 #include "FOC.hpp"
-#include "Math.hpp"
 #include "MotorHardware.hpp"
 #include "MotionController.hpp"
+#include "MotorSnapshot.hpp"
 
 namespace Control::Motor
 {
@@ -49,10 +49,7 @@ public:
           encoder(config.encoderConfig),
           adc(config.adcCalibrationData),
           errorHandler(config.errorHandlerConfig),
-          motionController(
-              config.motionControllerConfig,
-              encoder,
-              adc)
+          motionController(config.motionControllerConfig, encoder, adc)
     {
     }
 
@@ -64,6 +61,8 @@ public:
 
     void disableMotor();
 
+    void generateSnapshot();
+
     HAL::MotorHardware& hardware;
     Sensor::Encoder encoder;
     Sensor::ADC::ADC adc;
@@ -74,16 +73,18 @@ public:
     uint32_t delayCounter                           = 0;    /* Delay Ticks before switching to next state */
     int32_t timeoutCounter                          = 0;    /* Timeout Ticks for each state */
     MotorState state                                = MotorState::Stop;
-    uint8_t triggerRecover                          = 0;
+    bool triggerRecover                             = 0;
+
+    MotorControlSnapshot controlSnapshot;
+    MotorFeedbackSnapshot feedbackSnapshot;
 };
 
 inline void MotorController::init()
 {
     Utils::Trigonometric::init();
-    // Control::Calibrator::init();
     // Control::InterBoard::init();
 
-    triggerRecover = 1;
+    triggerRecover = true;
 }
 
 inline void MotorController::disableMotor()
@@ -105,6 +106,17 @@ inline void MotorController::run1KhzLoop()
         timeoutCounter -= 1;
     }
 
+    if(controlSnapshot.pending)
+    {
+        motionController.switchMotionControlMode(
+            controlSnapshot.motionControllerInput.motionControlMode,
+            controlSnapshot.motionControllerInput.torqueControlMode
+        );
+        motionController.getInput() = controlSnapshot.motionControllerInput;
+
+        controlSnapshot.pending = false;
+    }
+
     /* Running 保证最低延迟和最常见情况 */
     if (state == MotorState::Running)
     {
@@ -120,7 +132,7 @@ inline void MotorController::run1KhzLoop()
         timeoutCounter = -1; /* 永不超时 */
         if (errorHandler.errorHandlerConfig.enableAutoRecovery || triggerRecover)
         {
-            triggerRecover = 0;
+            triggerRecover = false;
             errorHandler.clearError();
 
             adc.resetStabilityChecker();
@@ -181,6 +193,7 @@ inline void MotorController::run1KhzLoop()
         state = MotorState::Running;
     }
 
+    generateSnapshot();
 }
 
 inline void MotorController::run4KhzLoop()
@@ -212,5 +225,43 @@ inline void MotorController::runHighFreqLoop()
     }
 }
 
+inline void MotorController::generateSnapshot()
+{
+    if(feedbackSnapshot.pending)
+        return;
+
+    /* 虽然有些数据是 High Frequency 生成的, 会有脏数据问题,
+    但是都是连续性数据 因此问题不大 */
+    feedbackSnapshot.protectionActive =
+        errorHandler.errorStatus.overUnderVoltage ||
+        errorHandler.errorStatus.overCurrent ||
+        errorHandler.errorStatus.currentSensorError ||
+        errorHandler.errorStatus.adcCalibrationTimeout ||
+        errorHandler.errorStatus.gateDriverInitTimeout ||
+        errorHandler.errorStatus.gateDriverError;
+    feedbackSnapshot.motionReady =
+        state == MotorState::Running && !feedbackSnapshot.protectionActive;
+
+    feedbackSnapshot.rawIA = adc.analogValues.rawIA;
+    feedbackSnapshot.rawIB = adc.analogValues.rawIB;
+    feedbackSnapshot.rawIC = adc.analogValues.rawIC;
+    feedbackSnapshot.rawHallA = adc.analogValues.rawHallA;
+    feedbackSnapshot.rawHallB = adc.analogValues.rawHallB;
+    feedbackSnapshot.measuredIA = adc.analogValues.measuredIA;
+    feedbackSnapshot.measuredIB = adc.analogValues.measuredIB;
+    feedbackSnapshot.measuredIC = adc.analogValues.measuredIC;
+    feedbackSnapshot.measuredVbus = adc.analogValues.Vbus;
+
+    feedbackSnapshot.Q16_rawEncoder = encoder.Q16_rawEncoder;
+    feedbackSnapshot.Q16_encoder = encoder.Q16_encoder;
+    feedbackSnapshot.Q16_electricAngle = encoder.Q16_electricAngle;
+    feedbackSnapshot.electricAngleReductionRatio =
+        encoder.getConfig().electricAngleReductionRatio;
+    feedbackSnapshot.RAD_accumulatedShaftAngle = encoder.RAD_accumulatedShaftAngle;
+    feedbackSnapshot.RAD_shaftAngularVelocity = encoder.RAD_shaftAngularVelocity;
+
+    feedbackSnapshot.state = static_cast<uint8_t>(state);
+    feedbackSnapshot.pending = true;
+}
 } // namespace Control::Motor
 

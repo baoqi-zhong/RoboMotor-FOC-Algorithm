@@ -23,10 +23,10 @@ uint16_t SinCosEncoder::update(uint16_t rawA, uint16_t rawB)
     const float centeredB =
         static_cast<float>(rawB) - calibrationData.rawBOffset;
 
-    const float calibratedA =
+    calibratedA =
         calibrationData.inverseGain[0] * centeredA
       + calibrationData.inverseGain[1] * centeredB;
-    const float calibratedB =
+    calibratedB =
         calibrationData.inverseGain[2] * centeredA
       + calibrationData.inverseGain[3] * centeredB;
 
