@@ -4,17 +4,30 @@
 
 namespace Control::MotionController
 {
-MotionController::MotionController(const MotionControllerConfig& config_,
-                                   Sensor::Encoder& encoder_,
-                                   Sensor::ADC::ADC& adc_)
-    : config(config_),
-      encoder(encoder_),
-      adc(adc_),
-      foc(config_.focConfig),
-      positionToCurrentPID(config_.positionToCurrentPIDParameters),
-      positionToVelocityPID(config_.positionToVelocityPIDParameters),
-      velocityToCurrentPID(config_.velocityToCurrentPIDParameters)
+bool MotionController::isConfigValid(const MotionControllerConfig& config_)
 {
+    return config_.updateFrequency > 0.0f &&
+           FOC::isConfigValid(config_.focConfig) &&
+           Control::isConfigValid(config_.positionToCurrentPIDParameters) &&
+           Control::isConfigValid(config_.positionToVelocityPIDParameters) &&
+           Control::isConfigValid(config_.velocityToCurrentPIDParameters) &&
+           config_.defaultIqLimit >= 0.0f &&
+           config_.defaultVelocityLimit >= 0.0f;
+}
+
+bool MotionController::setConfig(const MotionControllerConfig& config_)
+{
+    if(!isConfigValid(config_))
+        return false;
+
+    if(!positionToCurrentPID.setConfig(config_.positionToCurrentPIDParameters) ||
+       !positionToVelocityPID.setConfig(config_.positionToVelocityPIDParameters) ||
+       !velocityToCurrentPID.setConfig(config_.velocityToCurrentPIDParameters) ||
+       !foc.setConfig(config_.focConfig))
+        return false;
+
+    config = config_;
+    return true;
 }
 
 bool MotionController::isTorqueControlMode(MotionControlMode mode)
@@ -67,7 +80,6 @@ void MotionController::resetOpenLoopAngle()
 int32_t MotionController::outputPositionToOpenLoopAngle(float positionRad) const
 {
     const Sensor::EncoderConfig& encoderConfig = encoder.getConfig();
-    if(encoderConfig.shaftReductionRatio <= 0.0f) return 0;
 
     const float angle = positionRad / TWO_PI * encoderConfig.electricAngleReductionRatio /
                         encoderConfig.shaftReductionRatio * 65536.0f;
@@ -76,30 +88,41 @@ int32_t MotionController::outputPositionToOpenLoopAngle(float positionRad) const
     return static_cast<int32_t>(angle);
 }
 
-int64_t MotionController::velocityToOpenLoopFractionalIncrement(float velocityRadPerSec) const
+int32_t MotionController::velocityToOpenLoopFractionalIncrement(float velocityRadPerSec) const
 {
     const Sensor::EncoderConfig& encoderConfig = encoder.getConfig();
-    if(encoderConfig.shaftReductionRatio <= 0.0f || config.updateFrequency <= 0.0f) return 0;
 
     const float angle = velocityRadPerSec / config.updateFrequency / TWO_PI *
                         encoderConfig.electricAngleReductionRatio /
                         encoderConfig.shaftReductionRatio * 65536.0f * 65536.0f;
-    return static_cast<int64_t>(angle);
+    return static_cast<int32_t>(angle);
 }
 
-void MotionController::addOpenLoopAngleFractionalIncrement(int64_t incrementalAngleQ16)
+void MotionController::addOpenLoopAngleFractionalIncrement(int32_t incrementalAngleQ16)
 {
-    const int64_t accumulatedAngle = openLoopAngleRemainderQ16 + incrementalAngleQ16;
-    const int64_t wholeIncrement = accumulatedAngle / 65536;
-    openLoopAngleRemainderQ16 = static_cast<int32_t>(accumulatedAngle % 65536);
+    const uint32_t incrementMagnitude =
+        incrementalAngleQ16 < 0
+            ? 0U - static_cast<uint32_t>(incrementalAngleQ16)
+            : static_cast<uint32_t>(incrementalAngleQ16);
+    int32_t wholeIncrement =
+        static_cast<int32_t>(incrementMagnitude >> 16);
+    int32_t fractionalIncrement =
+        static_cast<int32_t>(incrementMagnitude & 0xFFFFU);
+    if(incrementalAngleQ16 < 0)
+    {
+        wholeIncrement = -wholeIncrement;
+        fractionalIncrement = -fractionalIncrement;
+    }
 
-    const int64_t nextAngle = static_cast<int64_t>(openLoopAngle) + wholeIncrement;
-    if(nextAngle > INT32_MAX)
-        openLoopAngle = INT32_MAX;
-    else if(nextAngle < INT32_MIN)
-        openLoopAngle = INT32_MIN;
-    else
-        openLoopAngle = static_cast<int32_t>(nextAngle);
+    const int32_t accumulatedFraction =
+        openLoopAngleRemainderQ16 + fractionalIncrement;
+    const int32_t fractionCarry = accumulatedFraction / 65536;
+    openLoopAngleRemainderQ16 = accumulatedFraction % 65536;
+
+    openLoopAngle = static_cast<int32_t>(
+        static_cast<uint32_t>(openLoopAngle) +
+        static_cast<uint32_t>(wholeIncrement) +
+        static_cast<uint32_t>(fractionCarry));
 }
 
 void MotionController::updateOpenLoopSpeed()
@@ -111,16 +134,25 @@ void MotionController::updateOpenLoopSpeed()
 void MotionController::updateOpenLoopPosition()
 {
     const int32_t targetAngle = outputPositionToOpenLoopAngle(input.targetPosition);
-    int64_t increment = velocityToOpenLoopFractionalIncrement(FABS(input.targetVelocity));
-    if(increment < 0) increment = -increment;
-
-    const int64_t currentAngle = (static_cast<int64_t>(openLoopAngle) << 16) + openLoopAngleRemainderQ16;
-    const int64_t remaining = (static_cast<int64_t>(targetAngle) << 16) - currentAngle;
-    if(remaining != 0 && increment != 0)
+    const int32_t increment =
+        velocityToOpenLoopFractionalIncrement(FABS(input.targetVelocity));
+    const uint32_t incrementMagnitude = static_cast<uint32_t>(increment);
+    const int32_t remaining = static_cast<int32_t>(
+        (static_cast<uint32_t>(targetAngle) << 16) -
+        (static_cast<uint32_t>(openLoopAngle) << 16) -
+        static_cast<uint32_t>(openLoopAngleRemainderQ16));
+    const uint32_t remainingMagnitude =
+        remaining < 0
+            ? 0U - static_cast<uint32_t>(remaining)
+            : static_cast<uint32_t>(remaining);
+    if(remaining != 0 && incrementMagnitude != 0)
     {
-        const int64_t magnitude = remaining > 0 ? remaining : -remaining;
-        const int64_t step = magnitude < increment ? magnitude : increment;
-        addOpenLoopAngleFractionalIncrement(remaining > 0 ? step : -step);
+        const int32_t stepMagnitude = static_cast<int32_t>(
+            remainingMagnitude < incrementMagnitude
+                ? remainingMagnitude
+                : incrementMagnitude);
+        addOpenLoopAngleFractionalIncrement(
+            remaining < 0 ? -stepMagnitude : stepMagnitude);
     }
 
     state.outputElectricAngleQ16 = static_cast<uint16_t>(openLoopAngle);
@@ -238,9 +270,9 @@ FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
     case MotionControlMode::DirectDutyCycle:
     {
         FOC::FOCOutput& output = foc.getFOCOutput();
-        output.dutyA = CLAMP(input.targetDutyA, 0.0f, 1.0f);
-        output.dutyB = CLAMP(input.targetDutyB, 0.0f, 1.0f);
-        output.dutyC = CLAMP(input.targetDutyC, 0.0f, 1.0f);
+        output.dutyA = input.targetDutyA;
+        output.dutyB = input.targetDutyB;
+        output.dutyC = input.targetDutyC;
         return output;
     }
 

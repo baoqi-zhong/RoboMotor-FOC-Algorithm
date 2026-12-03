@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file Motor.hpp
  * @brief Motor control state machine and configuration.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
@@ -24,14 +24,6 @@
 
 namespace Control::Motor
 {
-struct MotorConfig
-{
-    Sensor::EncoderConfig encoderConfig;
-    Sensor::ADC::ADCCalibrationData adcCalibrationData;
-    ErrorHandler::ErrorHandlerConfig errorHandlerConfig;
-    MotionController::MotionControllerConfig motionControllerConfig;
-};
-
 class MotorController
 {
 public:
@@ -44,12 +36,9 @@ public:
         Running,            /* 在任意一种 Motion Control 的模式内 */
     };
 
-    MotorController(HAL::MotorHardware& hardware_, const MotorConfig& config)
+    explicit MotorController(HAL::MotorHardware& hardware_)
         : hardware(hardware_),
-          encoder(config.encoderConfig),
-          adc(config.adcCalibrationData),
-          errorHandler(config.errorHandlerConfig),
-          motionController(config.motionControllerConfig, encoder, adc)
+          motionController(encoder, adc)
     {
     }
 
@@ -73,7 +62,7 @@ public:
     uint32_t delayCounter                           = 0;    /* Delay Ticks before switching to next state */
     int32_t timeoutCounter                          = 0;    /* Timeout Ticks for each state */
     MotorState state                                = MotorState::Stop;
-    bool triggerRecover                             = 0;
+    bool triggerRecover                             = false;
 
     MotorControlSnapshot controlSnapshot;
     MotorFeedbackSnapshot feedbackSnapshot;
@@ -81,9 +70,6 @@ public:
 
 inline void MotorController::init()
 {
-    Utils::Trigonometric::init();
-    // Control::InterBoard::init();
-
     triggerRecover = true;
 }
 
@@ -121,9 +107,13 @@ inline void MotorController::run1KhzLoop()
     if (state == MotorState::Running)
     {
         if(errorHandler.checkError1KHz(adc.analogValues, hardware))
+        {
             disableMotor();
-        
-        motionController.run1KhzLoop();
+        }
+        else
+        {
+            motionController.run1KhzLoop();
+        }
     }
 
     else if (state == MotorState::Stop)
@@ -161,8 +151,10 @@ inline void MotorController::run1KhzLoop()
         }
 
         /* 超时处理 */
-        if (timeoutCounter == 0)
+        else if (timeoutCounter == 0)
         {
+            hardware.exitCurrentCalibrationMode();
+            hardware.disableGateDriver();
             errorHandler.errorStatus.adcCalibrationTimeout = 1;
             state = MotorState::Stop;
         }
@@ -177,7 +169,7 @@ inline void MotorController::run1KhzLoop()
         }
 
         /* 超时处理 */
-        if (timeoutCounter == 0)
+        else if (timeoutCounter == 0)
         {
             hardware.disableGateDriver();
             errorHandler.errorStatus.gateDriverInitTimeout = 1;
@@ -206,7 +198,6 @@ inline void MotorController::run4KhzLoop()
 
 inline void MotorController::runHighFreqLoop()
 {
-
     if (state == MotorState::Running)
     {
         if(errorHandler.checkErrorHighFreq(adc.analogValues))

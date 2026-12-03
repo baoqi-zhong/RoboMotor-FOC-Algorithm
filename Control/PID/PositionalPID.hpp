@@ -27,15 +27,14 @@ struct PIDParameters_t
     float updateFrequency   = 1000.0f;
 };
 
-bool validatePIDParameters(const PIDParameters_t& parameters);
+bool isConfigValid(const PIDParameters_t& parameters);
 
 class PositionalPID
 {
 public:
     PositionalPID();
-    explicit PositionalPID(const PIDParameters_t& parameters_);
-    bool setParameters(const PIDParameters_t& parameters_);
-    PIDParameters_t getParameters() const { return this->parameters; }
+    bool setConfig(const PIDParameters_t& parameters_);
+    PIDParameters_t getConfig() const { return this->parameters; }
     void setOutputLimit(float outputLimit_) { this->parameters.outputLimit = outputLimit_; }
     float operator()(float target, float measurement);
     void reset();

@@ -38,20 +38,12 @@ struct EncoderConfig
 class Encoder
 {
 public:
-    explicit Encoder(const EncoderConfig& encoderConfig_ = EncoderConfig())
-        : encoderConfig(encoderConfig_),
-          encoderDifferenceLPF(encoderConfig.LPFAlpha)
-    {
-    }
+    Encoder() = default;
     
     void update(uint16_t Q16_encoder_);
 
-    void setElectricAngleZeroOffsetQ16(uint16_t electricAngleZeroOffsetQ16_);
-
-    void setCompensationTable(const int16_t* compensationTable_);
-    void setCompensationEnabled(bool enabled);
-
     const EncoderConfig& getConfig() const { return encoderConfig; }
+    bool setConfig(const EncoderConfig& encoderConfig_);
 
     uint16_t    Q16_rawEncoder                  = 0;        /* 未经过校准补偿的编码器值 */
     uint16_t    Q16_encoder                     = 0;        /* 经过校准补偿的编码器值 */
@@ -66,6 +58,7 @@ public:
     float       RPM_shaftAngularVelocity        = 0.0f;
 
 private:
+    static bool isConfigValid(const EncoderConfig& encoderConfig_);
     int16_t getCompensation(uint16_t rawAngle) const;
     void updateDerivedOutputs();
 
@@ -142,24 +135,26 @@ inline void Encoder::update(uint16_t Q16_rawEncoder_)
     updateDerivedOutputs();
 }
 
-inline void Encoder::setElectricAngleZeroOffsetQ16(
-    uint16_t electricAngleZeroOffsetQ16_)
+inline bool Encoder::isConfigValid(const EncoderConfig& encoderConfig_)
 {
-    encoderConfig.electricAngleZeroOffsetQ16 =
-        electricAngleZeroOffsetQ16_;
-    updateDerivedOutputs();
+    return encoderConfig_.updateFrequency > 0.0f &&
+           encoderConfig_.electricAngleReductionRatio > 0 &&
+           encoderConfig_.shaftReductionRatio > 0.0f &&
+           encoderConfig_.LPFAlpha >= 0.0f &&
+           encoderConfig_.LPFAlpha <= 1.0f;
 }
 
-inline void Encoder::setCompensationTable(const int16_t* compensationTable_)
+inline bool Encoder::setConfig(const EncoderConfig& encoderConfig_)
 {
-    if(compensationTable_ == nullptr) return;
+    if(!isConfigValid(encoderConfig_))
+        return false;
 
-    for(uint8_t i = 0; i < 64; i++)
-        encoderConfig.compensationTable[i] = compensationTable_[i];
-}
+    encoderConfig = encoderConfig_;
+    encoderDifferenceLPF.setAlpha(encoderConfig.LPFAlpha);
 
-inline void Encoder::setCompensationEnabled(bool enabled)
-{
-    encoderConfig.enableCompensation = enabled;
+    if(initialized)
+        updateDerivedOutputs();
+
+    return true;
 }
 } // namespace Sensor

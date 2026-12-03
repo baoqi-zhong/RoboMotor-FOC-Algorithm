@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file FOC.hpp
  * @brief FOC algorithm configuration, constants and interface.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
@@ -22,8 +22,6 @@
 
 namespace Control::FOC
 {
-
-
 struct FocConfig
 {
     float phaseResistance;                  /* 相电阻, Ohm */
@@ -33,6 +31,15 @@ struct FocConfig
     PIDParameters_t IqPIDParameters;        /* q 轴电流环 PID 参数 */
     PIDParameters_t IdPIDParameters;        /* d 轴电流环 PID 参数 */
 };
+
+inline bool isConfigValid(const FocConfig& config)
+{
+    return config.phaseResistance >= 0.0f &&
+           config.phaseInductance >= 0.0f &&
+           config.kv >= 0.0f &&
+           Control::isConfigValid(config.IqPIDParameters) &&
+           Control::isConfigValid(config.IdPIDParameters);
+}
 
 struct FOCSensingInput
 {
@@ -63,20 +70,15 @@ class FOC
 {
 
 public:
-    explicit FOC(const FocConfig& focConfig_)
-        : IqPID(focConfig_.IqPIDParameters),
-          IdPID(focConfig_.IdPIDParameters),
-          focConfig(focConfig_)
+    bool setConfig(const FocConfig& focConfig_)
     {
-    }
+        if(!isConfigValid(focConfig_))
+            return false;
 
-    void setConfig(const FocConfig& focConfig_)
-    {
         focConfig = focConfig_;
-        IqPID.setParameters(focConfig_.IqPIDParameters);
-        IdPID.setParameters(focConfig_.IdPIDParameters);
+        return IqPID.setConfig(focConfig_.IqPIDParameters) &&
+               IdPID.setConfig(focConfig_.IdPIDParameters);
     }
-
 
     FOCSensingInput& getFOCSensingInput() { return focSensingInput; }
     const FOCSensingInput& getFOCSensingInput() const { return focSensingInput; }
@@ -104,7 +106,7 @@ public:
 private:
     FOCOutput& generateSVPWM(float Dalpha, float Dbeta);
 
-    FocConfig focConfig;
+    FocConfig focConfig = {};
 
     FOCSensingInput focSensingInput;
     FOCControlInput focControlInput;
@@ -258,13 +260,6 @@ inline FOCOutput& FOC::voltageInverseTransform(uint16_t angle, float VBus, float
     // outputUbeta = outputUd * sinf(angle) + outputUq * cosf(angle);
     // outputDalpha = outputUalpha / measuredVbus;
     // outputDalpha = outputUalpha / measuredVbus;
-
-    if (VBus <= 1e-3f)
-    {
-        outputDalpha = 0.0f;
-        outputDbeta = 0.0f;
-        return generateSVPWM(outputDalpha, outputDbeta);
-    }
 
     float cordicOutputSin;
     float cordicOutputCos;

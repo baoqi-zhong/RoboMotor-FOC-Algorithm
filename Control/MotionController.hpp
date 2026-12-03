@@ -43,7 +43,7 @@ struct MotionControllerConfig
 {
     float updateFrequency = 20000.0f;
 
-    FOC::FocConfig focConfig;
+    FOC::FocConfig focConfig = {};
     PIDParameters_t positionToCurrentPIDParameters;
     PIDParameters_t positionToVelocityPIDParameters;
     PIDParameters_t velocityToCurrentPIDParameters;
@@ -84,11 +84,12 @@ struct MotionControllerState
 class MotionController
 {
 public:
-    MotionController(const MotionControllerConfig& config_,
-                     Sensor::Encoder& encoder_,
-                     Sensor::ADC::ADC& adc_);
+    MotionController(Sensor::Encoder& encoder_, Sensor::ADC::ADC& adc_) :
+        encoder(encoder_), adc(adc_) {}
 
     MotionControllerInput& getInput() { return input; }
+    const MotionControllerConfig& getConfig() const { return config; }
+    bool setConfig(const MotionControllerConfig& config_);
 
     void switchMotionControlMode(MotionControlMode motionControlMode_, 
         TorqueControlMode torqueControlMode_ = TorqueControlMode::CurrentTorqueControl);
@@ -102,19 +103,19 @@ public:
     void run4KhzLoop();
     FOC::FOCOutput& runHighFreqLoop(bool sensingOnly);
 
-    MotionControllerConfig config;
-
 private:
+    static bool isConfigValid(const MotionControllerConfig& config_);
     static bool isTorqueControlMode(MotionControlMode mode);
     int32_t outputPositionToOpenLoopAngle(float positionRad) const;
-    int64_t velocityToOpenLoopFractionalIncrement(float velocityRadPerSec) const;
-    void addOpenLoopAngleFractionalIncrement(int64_t incrementalAngleQ16);
+    int32_t velocityToOpenLoopFractionalIncrement(float velocityRadPerSec) const;
+    void addOpenLoopAngleFractionalIncrement(int32_t incrementalAngleQ16);
     void updateOpenLoopSpeed();
     void updateOpenLoopPosition();
 
+    MotionControllerConfig config;
+
     Sensor::Encoder& encoder;
     Sensor::ADC::ADC& adc;
-
     FOC::FOC foc;
 
     Control::PositionalPID positionToCurrentPID;
@@ -124,7 +125,7 @@ private:
     MotionControllerInput input;
     MotionControllerState state;
 
-    int32_t openLoopAngle = 0;              /* Unwrapped Q16 electrical angle */
+    int32_t openLoopAngle = 0;              /* Q16 electrical angle, wraps at 32 bits */
     int32_t openLoopAngleRemainderQ16 = 0;  /* Fraction of one Q16 angle count */
 };
 } // namespace Control::MotionController

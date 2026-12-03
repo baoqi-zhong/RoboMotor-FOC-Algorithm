@@ -15,6 +15,7 @@
 
 #include "Config.hpp"
 #include "Math.hpp"
+#include "PlatformDelay.hpp"
 
 /**
  * ADC 电流增益使用标称值作为先验, 再通过六个开关状态修正 A/B 两路相对增益.
@@ -43,10 +44,16 @@ CalibrationResult calibratorResult = {};
 static CalibratorConfig calibratorConfig;
 static MotionController::MotionControllerInput calibratorMotionControllerInput;
 
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 constexpr uint16_t calibratorCurrentCalibrationTransitionTicks = 200;
 constexpr uint16_t calibratorCurrentCalibrationSettleTicks = 100;
 constexpr uint16_t calibratorCurrentCalibrationSampleTicks = 200;
 constexpr int32_t calibratorCurrentCalibrationAngleStep = (65536 + 3) / 6;
+#endif
+constexpr uint32_t calibratorMotorReadyTimeoutMs = 5000;
+constexpr uint32_t calibratorControlAckTimeoutMs = 20;
+constexpr uint32_t calibratorFeedbackTimeoutMs = 20;
+constexpr float calibratorSinCosEncoderFeedbackPeriod = 0.001f;
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 constexpr uint8_t calibratorSinCosEncoderRoughRotorRevolutions = 1;
 constexpr uint8_t calibratorSinCosEncoderRotorRevolutions = 4;
@@ -54,13 +61,14 @@ constexpr uint8_t calibratorSinCosEncoderRotorRevolutionCount =
     calibratorSinCosEncoderRotorRevolutions * 2;
 constexpr float calibratorSinCosEncoderTargetRotorVelocity = TWO_PI * 2.0f;
 constexpr float calibratorSinCosEncoderAcceleration = TWO_PI * 4.0f;
-constexpr float calibratorSinCosEncoderFeedbackPeriod = 0.001f;
 constexpr uint32_t calibratorSinCosEncoderPassTimeoutTicks = 30000;
 constexpr uint16_t calibratorSinCosEncoderSettleTicks = 200;
 constexpr uint16_t calibratorEncoderZeroSettleTicks = 200;
 constexpr uint16_t calibratorEncoderZeroAverageSamples = 500;
 constexpr uint16_t calibratorEncoderZeroMaxAverageErrorQ16 =
     65536U * 5U / 360U;
+#endif
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
 constexpr uint16_t calibratorEncoderCompensationSettleTicks = 100;
 constexpr uint32_t calibratorEncoderCompensationTimeoutTicks = 30000;
 constexpr float calibratorEncoderCompensationRotorVelocity =
@@ -71,6 +79,7 @@ constexpr float calibratorEncoderCompensationPreRollRotorRevolutions =
     0.25f;
 #endif
 
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 enum PhaseCurrentCalibrationStateIndex : uint8_t
 {
     calibratorCurrentCalibrationStateAH = 0,
@@ -80,28 +89,52 @@ enum PhaseCurrentCalibrationStateIndex : uint8_t
     calibratorCurrentCalibrationStateCH,
     calibratorCurrentCalibrationStateBL,
 };
+#endif
 
 static Motor::MotorFeedbackSnapshot calibratorFeedback = {};
 
 static bool waitForMotorReady();
-static bool waitForNextFeedback();
+static bool waitForNextFeedback(bool failOnProtection = true);
 static bool publishControl();
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
+static bool disableEncoderCompensation(Sensor::Encoder* encoder);
+#endif
 static bool enterCurrentTorqueClosedLoop();
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 static float getPhaseCurrentCalibrationVoltage();
+#endif
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 static uint32_t getEncoderDeltaQ16ForRotorRevolutions(
     uint8_t rotorRevolutions);
+#endif
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
 static float getOpenLoopVelocityForRotorVelocity(float rotorVelocity);
+#endif
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
 static int32_t getOpenLoopDeltaQ16ForRotorRevolutions(
     float rotorRevolutions);
 #endif
 static void updateRawEncoderAccumulation();
+#if (ENABLE_CURRENT_SENSE_CALIBRATION || \
+     ENABLE_SINCOS_ENCODER_CALIBRATION)
 static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs);
+#endif
+#if (ENABLE_CURRENT_SENSE_CALIBRATION || \
+     ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
 static bool delayFeedbackTicks(uint16_t ticks);
+#endif
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 static bool measurePhaseCurrentCalibrationState(
     uint8_t stateIndex, int32_t angle);
 static bool runPhaseCurrentCalibration(int32_t startAngleQ16);
+#endif
+#if (ENABLE_CURRENT_SENSE_CALIBRATION && \
+     ENABLE_PRE_CALIBRATION_HARDWARE_CHECKS)
 static CalibratorFailureReason validateCalibrationPrerequisites();
+#endif
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 enum class SinCosSamplingMode : uint8_t
 {
@@ -126,6 +159,8 @@ static bool applySinCosEncoderCalibration(
     Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
 static bool measureAverageElectricAngleQ16(uint16_t& averageQ16);
 static CalibratorFailureReason calibrateEncoderElectricAngleZero();
+#endif
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
 static bool calibrateEncoderCompensationTable();
 static bool runEncoderCompensationMotion(
     bool reverse,
@@ -134,34 +169,62 @@ static bool runEncoderCompensationMotion(
 static void accumulateEncoderCompensationSample(bool reverse);
 #endif
 
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
+static bool disableEncoderCompensation(Sensor::Encoder* encoder)
+{
+    if(encoder == nullptr)
+        return false;
+
+    Sensor::EncoderConfig encoderConfig = encoder->getConfig();
+    encoderConfig.enableCompensation = false;
+    return encoder->setConfig(encoderConfig);
+}
+#endif
+
 bool start(const CalibratorConfig& config)
 {
     calibratorStatus = CalibratorStatus{};
     calibratorResult = CalibrationResult{};
 
     if(config.feedback == nullptr || config.control == nullptr ||
-       config.adcCalibrationData == nullptr ||
+       config.adc == nullptr ||
        config.encoder == nullptr ||
+       config.motionController == nullptr ||
        config.polePairs == 0 ||
        config.electricAngleReductionRatio == 0 ||
-       !(config.shaftReductionRatio > 0.0f) ||
-       !(config.alignVoltage > 0.0f))
+       config.shaftReductionRatio <= 0.0f ||
+       config.alignVoltage <= 0.0f)
     {
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
         if(config.encoder != nullptr)
-            config.encoder->setCompensationEnabled(false);
+            disableEncoderCompensation(config.encoder);
+#endif
         calibratorStatus.runState = calibratorRunStateFailed;
         calibratorStatus.failureReason = calibratorFailureInvalidConfig;
         calibratorStatus.phase = calibratorPhaseFailed;
         return false;
     }
 
-#if ENABLE_SINCOS_ENCODER_CALIBRATION
-    if(config.sinCosEncoder == nullptr ||
-       config.motionController == nullptr ||
-       !(config.encoderOffsetCalibrationAlignVoltage >
-         config.alignVoltage))
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
+    if(config.encoderOffsetCalibrationAlignVoltage <= config.alignVoltage)
     {
-        config.encoder->setCompensationEnabled(false);
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
+        disableEncoderCompensation(config.encoder);
+#endif
+        calibratorStatus.runState = calibratorRunStateFailed;
+        calibratorStatus.failureReason = calibratorFailureInvalidConfig;
+        calibratorStatus.phase = calibratorPhaseFailed;
+        return false;
+    }
+#endif
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
+    if(config.sinCosEncoder == nullptr)
+    {
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
+        disableEncoderCompensation(config.encoder);
+#endif
         calibratorStatus.runState = calibratorRunStateFailed;
         calibratorStatus.failureReason = calibratorFailureInvalidConfig;
         calibratorStatus.phase = calibratorPhaseFailed;
@@ -171,9 +234,6 @@ bool start(const CalibratorConfig& config)
 
     calibratorConfig = config;
     calibratorStatus.runState = calibratorRunStateCalibrating;
-
-    /* The prerequisite check must observe the user-provided encoder baseline. */
-    calibratorConfig.encoder->setCompensationEnabled(false);
 
     auto fail = [](CalibratorFailureReason reason)
     {
@@ -187,6 +247,12 @@ bool start(const CalibratorConfig& config)
         calibratorConfig.control->pending = true;
         return false;
     };
+
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
+    /* The prerequisite check must observe the user-provided encoder baseline. */
+    if(!disableEncoderCompensation(calibratorConfig.encoder))
+        return fail(calibratorFailureInvalidConfig);
+#endif
 
     calibratorStatus.phase = calibratorPhaseWaitingForMotorReady;
     if(!waitForMotorReady())
@@ -203,22 +269,36 @@ bool start(const CalibratorConfig& config)
     phaseCurrentCalibration.electricAngleReductionRatio =
         calibratorConfig.electricAngleReductionRatio;
 
+#if ENABLE_CURRENT_SENSE_CALIBRATION
     calibratorStatus.phase = calibratorPhaseCurrentCalibration;
     if(!runPhaseCurrentCalibration(calibratorStatus.currentAngle))
         return fail(calibratorFailurePhaseCurrentCalibration);
 
+#if ENABLE_PRE_CALIBRATION_HARDWARE_CHECKS
     const CalibratorFailureReason prerequisiteFailure =
         validateCalibrationPrerequisites();
     if(prerequisiteFailure != calibratorFailureNone)
         return fail(prerequisiteFailure);
+#endif
 
-    calibratorConfig.adcCalibrationData->IAGain *=
-        calibratorResult.adcGainCorrectionA;
-    calibratorConfig.adcCalibrationData->IBGain *=
-        calibratorResult.adcGainCorrectionB;
+    Sensor::ADC::ADCCalibrationData adcCalibrationData =
+        calibratorConfig.adc->getConfig();
+    adcCalibrationData.IAGain *= calibratorResult.adcGainCorrectionA;
+    adcCalibrationData.IBGain *= calibratorResult.adcGainCorrectionB;
+    if(!calibratorConfig.adc->setConfig(adcCalibrationData))
+        return fail(calibratorFailurePhaseCurrentCalibration);
+
+    MotionController::MotionControllerConfig motionControllerConfig =
+        calibratorConfig.motionController->getConfig();
+    motionControllerConfig.focConfig.phaseResistance =
+        calibratorResult.estimatedMotorResistance;
+    if(!calibratorConfig.motionController->setConfig(
+           motionControllerConfig))
+        return fail(calibratorFailureFinalControlMode);
 
     if(!moveOpenLoopTo(calibratorStatus.currentAngle, 0.0f, 200))
         return fail(calibratorFailurePhaseCurrentCalibration);
+#endif
 
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
     calibratorStatus.phase = calibratorPhaseSinCosEncoderRoughCalibration;
@@ -233,7 +313,9 @@ bool start(const CalibratorConfig& config)
         calibrateEncoderElectricAngleZero();
     if(encoderZeroFailure != calibratorFailureNone)
         return fail(encoderZeroFailure);
+#endif
 
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
     calibratorStatus.phase = calibratorPhaseEncoderCompensationCalibration;
     if(!calibrateEncoderCompensationTable())
         return fail(calibratorFailureEncoderCompensationCalibration);
@@ -250,13 +332,20 @@ bool start(const CalibratorConfig& config)
 
 static bool waitForMotorReady()
 {
-    while(true)
+    for(uint32_t elapsed = 0;
+        elapsed < calibratorMotorReadyTimeoutMs;
+        elapsed++)
     {
-        if(!waitForNextFeedback())
-            return false;
-        if(calibratorFeedback.motionReady)
-            return true;
+        if(calibratorConfig.feedback->pending)
+        {
+            if(!waitForNextFeedback(false))
+                return false;
+            if(calibratorFeedback.motionReady)
+                return true;
+        }
+        HAL::PlatformDelay::milliseconds(1);
     }
+    return false;
 }
 
 static bool publishControl()
@@ -265,12 +354,18 @@ static bool publishControl()
        calibratorConfig.feedback == nullptr)
         return false;
 
-    while(calibratorConfig.control->pending)
+    for(uint32_t elapsed = 0;
+        elapsed < calibratorControlAckTimeoutMs &&
+        calibratorConfig.control->pending;
+        elapsed++)
     {
         if(calibratorConfig.feedback->pending &&
            !calibratorConfig.feedback->motionReady)
             return false;
+        HAL::PlatformDelay::milliseconds(1);
     }
+    if(calibratorConfig.control->pending)
+        return false;
 
     calibratorConfig.control->motionControllerInput =
         calibratorMotionControllerInput;
@@ -293,29 +388,37 @@ static bool enterCurrentTorqueClosedLoop()
     return waitForNextFeedback();
 }
 
-static bool waitForNextFeedback()
+static bool waitForNextFeedback(bool failOnProtection)
 {
     if(calibratorConfig.feedback == nullptr)
         return false;
 
-    while(!calibratorConfig.feedback->pending)
+    for(uint32_t elapsed = 0;
+        elapsed < calibratorFeedbackTimeoutMs &&
+        !calibratorConfig.feedback->pending;
+        elapsed++)
     {
+        HAL::PlatformDelay::milliseconds(1);
     }
+    if(!calibratorConfig.feedback->pending)
+        return false;
 
     calibratorFeedback = *calibratorConfig.feedback;
     calibratorConfig.feedback->pending = false;
 
-    if(calibratorFeedback.protectionActive)
+    if(failOnProtection && calibratorFeedback.protectionActive)
         return false;
 
     updateRawEncoderAccumulation();
     return true;
 }
 
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 static float getPhaseCurrentCalibrationVoltage()
 {
     return calibratorConfig.alignVoltage * 2.0f / SQRT3;
 }
+#endif
 
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 static uint32_t getEncoderDeltaQ16ForRotorRevolutions(
@@ -325,16 +428,19 @@ static uint32_t getEncoderDeltaQ16ForRotorRevolutions(
      * One rotor revolution is polePairs electrical revolutions. One encoder
      * revolution contains electricAngleReductionRatio electrical revolutions.
      */
-    const uint64_t numerator =
-        static_cast<uint64_t>(rotorRevolutions) *
+    const uint32_t numerator =
+        static_cast<uint32_t>(rotorRevolutions) *
         calibratorConfig.polePairs * 65536U;
     const uint32_t denominator =
         calibratorConfig.electricAngleReductionRatio;
-    const uint64_t rounded =
+    const uint32_t rounded =
         (numerator + denominator / 2U) / denominator;
     return static_cast<uint32_t>(rounded);
 }
+#endif
 
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
 static float getOpenLoopVelocityForRotorVelocity(float rotorVelocity)
 {
     /* SpeedToOpenLoopVoltageControl expects output-shaft velocity. */
@@ -342,7 +448,9 @@ static float getOpenLoopVelocityForRotorVelocity(float rotorVelocity)
            calibratorConfig.electricAngleReductionRatio *
            calibratorConfig.shaftReductionRatio;
 }
+#endif
 
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
 static int32_t getOpenLoopDeltaQ16ForRotorRevolutions(
     float rotorRevolutions)
 {
@@ -362,6 +470,8 @@ static void updateRawEncoderAccumulation()
         calibratorFeedback.Q16_rawEncoder;
 }
 
+#if (ENABLE_CURRENT_SENSE_CALIBRATION || \
+     ENABLE_SINCOS_ENCODER_CALIBRATION)
 static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs)
 {
     const int32_t startAngle = calibratorStatus.currentAngle;
@@ -407,7 +517,11 @@ static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs)
     calibratorStatus.currentVoltage = voltage;
     return true;
 }
+#endif
 
+#if (ENABLE_CURRENT_SENSE_CALIBRATION || \
+     ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
 static bool delayFeedbackTicks(uint16_t ticks)
 {
     for(uint16_t elapsed = 0; elapsed < ticks; elapsed++)
@@ -417,7 +531,9 @@ static bool delayFeedbackTicks(uint16_t ticks)
     }
     return true;
 }
+#endif
 
+#if ENABLE_CURRENT_SENSE_CALIBRATION
 static bool measurePhaseCurrentCalibrationState(
     uint8_t stateIndex, int32_t angle)
 {
@@ -677,7 +793,10 @@ static bool runPhaseCurrentCalibration(int32_t startAngleQ16)
 
     return true;
 }
+#endif
 
+#if (ENABLE_CURRENT_SENSE_CALIBRATION && \
+     ENABLE_PRE_CALIBRATION_HARDWARE_CHECKS)
 static CalibratorFailureReason validateCalibrationPrerequisites()
 {
     CalibratorPhaseCurrentCalibrationStatus& calibration =
@@ -690,10 +809,10 @@ static CalibratorFailureReason validateCalibrationPrerequisites()
 
     calibration.estimatedElectricAngleReductionRatio =
         calibratorResult.estimatedElectricAngleReductionRatio;
-    constexpr float minimumRatioTolerance = 0.1f;
+    constexpr float minimumRatioTolerance = 1.0f;
     const float ratioTolerance = MAX(
         minimumRatioTolerance,
-        calibratorConfig.electricAngleReductionRatio * 0.05f);
+        calibratorConfig.electricAngleReductionRatio * 0.1f);
     calibration.electricAngleReductionRatioValid =
         calibration.estimatedElectricAngleReductionRatio > 0.0f &&
         FABS(calibration.estimatedElectricAngleReductionRatio -
@@ -703,7 +822,8 @@ static CalibratorFailureReason validateCalibrationPrerequisites()
         return calibratorFailureEstimatedEncoderRatioMismatch;
 
     float requiredBusVoltage = calibratorConfig.alignVoltage;
-#if ENABLE_SINCOS_ENCODER_CALIBRATION
+#if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
+     ENABLE_ENCODER_COMPENSATION_CALIBRATION)
     requiredBusVoltage = MAX(
         requiredBusVoltage,
         calibratorConfig.encoderOffsetCalibrationAlignVoltage);
@@ -731,6 +851,7 @@ static CalibratorFailureReason validateCalibrationPrerequisites()
 
     return calibratorFailureNone;
 }
+#endif
 
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 static bool applyRoughSinCosEncoderCalibration(
@@ -761,7 +882,8 @@ static bool applyRoughSinCosEncoderCalibration(
             0.0f, calibration.roughBGain,
         },
     };
-    sinCosEncoder->setCalibrationData(calibrationData);
+    if(!sinCosEncoder->setConfig(calibrationData))
+        return false;
     calibration.roughCalibrationApplied = true;
     return true;
 }
@@ -1080,7 +1202,7 @@ static bool applySinCosEncoderCalibration(
     CalibratorSinCosEncoderStatus& status =
         calibratorStatus.sinCosEncoder;
     const Sensor::SinCosEncoder::SinCosEncoderCalibrationData current =
-        sinCosEncoder->getCalibrationData();
+        sinCosEncoder->getConfig();
     const float determinant =
         current.inverseGain[0] * current.inverseGain[3] -
         current.inverseGain[1] * current.inverseGain[2];
@@ -1131,7 +1253,8 @@ static bool applySinCosEncoderCalibration(
                     current.inverseGain[3],
         },
     };
-    sinCosEncoder->setCalibrationData(calibrationData);
+    if(!sinCosEncoder->setConfig(calibrationData))
+        return false;
 
     calibratorResult.sinCosEncoderCalibrated = true;
     calibratorResult.sinCosEncoderRawAOffset = calibrationData.rawAOffset;
@@ -1158,7 +1281,9 @@ static bool runSinCosEncoderCalibration(
 
     return applySinCosEncoderCalibration(sinCosEncoder);
 }
+#endif
 
+#if ENABLE_SINCOS_ENCODER_CALIBRATION
 static bool measureAverageElectricAngleQ16(uint16_t& averageQ16)
 {
     CalibratorEncoderCompensationStatus& calibration =
@@ -1203,7 +1328,10 @@ static CalibratorFailureReason calibrateEncoderElectricAngleZero()
 {
     CalibratorEncoderCompensationStatus& calibration =
         calibratorStatus.encoderCompensation;
-    calibratorConfig.encoder->setCompensationEnabled(false);
+    Sensor::EncoderConfig encoderConfig = calibratorConfig.encoder->getConfig();
+    const bool compensationEnabled = encoderConfig.enableCompensation;
+    if(!disableEncoderCompensation(calibratorConfig.encoder))
+        return calibratorFailureEncoderZeroCalibration;
 
     if(!moveOpenLoopTo(0, calibratorConfig.encoderOffsetCalibrationAlignVoltage,
                        200) ||
@@ -1216,11 +1344,10 @@ static CalibratorFailureReason calibrateEncoderElectricAngleZero()
 
     calibration.electricAngleBeforeZeroQ16 =
         averageElectricAngleQ16;
-    const uint16_t newElectricAngleZeroOffsetQ16 =
-        calibratorConfig.encoder->getConfig().electricAngleZeroOffsetQ16 +
-        averageElectricAngleQ16;
-    calibratorConfig.encoder->setElectricAngleZeroOffsetQ16(
-        newElectricAngleZeroOffsetQ16);
+    encoderConfig = calibratorConfig.encoder->getConfig();
+    encoderConfig.electricAngleZeroOffsetQ16 += averageElectricAngleQ16;
+    if(!calibratorConfig.encoder->setConfig(encoderConfig))
+        return calibratorFailureEncoderZeroCalibration;
 
     if(!measureAverageElectricAngleQ16(averageElectricAngleQ16))
         return calibratorFailureEncoderZeroCalibration;
@@ -1240,10 +1367,20 @@ static CalibratorFailureReason calibrateEncoderElectricAngleZero()
     calibratorResult.encoderZeroOffsetQ16 =
         calibration.appliedElectricAngleZeroOffsetQ16;
 
+    if(compensationEnabled)
+    {
+        encoderConfig = calibratorConfig.encoder->getConfig();
+        encoderConfig.enableCompensation = true;
+        if(!calibratorConfig.encoder->setConfig(encoderConfig))
+            return calibratorFailureEncoderZeroCalibration;
+    }
+
     calibratorConfig.motionController->resetOpenLoopAngle();
     return calibratorFailureNone;
 }
+#endif
 
+#if ENABLE_ENCODER_COMPENSATION_CALIBRATION
 static void accumulateEncoderCompensationSample(bool reverse)
 {
     CalibratorEncoderCompensationStatus& calibration =
@@ -1424,7 +1561,8 @@ static bool calibrateEncoderCompensationTable()
         calibration.combinedTableQ16[i] = 0;
     }
 
-    calibratorConfig.encoder->setCompensationEnabled(false);
+    if(!disableEncoderCompensation(calibratorConfig.encoder))
+        return false;
     calibratorConfig.motionController->resetOpenLoopAngle();
 
     calibration.measureStartQ16 = 0;
@@ -1476,9 +1614,16 @@ static bool calibrateEncoderCompensationTable()
             calibration.combinedTableQ16[i];
     }
 
-    calibratorConfig.encoder->setCompensationTable(
-        calibratorResult.encoderCompensationTableQ16);
-    calibratorConfig.encoder->setCompensationEnabled(true);
+    Sensor::EncoderConfig encoderConfig =
+        calibratorConfig.encoder->getConfig();
+    for(uint8_t i = 0; i < 64; i++)
+    {
+        encoderConfig.compensationTable[i] =
+            calibratorResult.encoderCompensationTableQ16[i];
+    }
+    encoderConfig.enableCompensation = true;
+    if(!calibratorConfig.encoder->setConfig(encoderConfig))
+        return false;
     calibration.compensationTableCalibrated = true;
     calibratorResult.encoderCompensationCalibrated = true;
     return true;

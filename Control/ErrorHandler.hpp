@@ -48,7 +48,8 @@ public:
         uint8_t gateDriverError         = 0;
     };
 
-    ErrorHandler(const ErrorHandlerConfig& errorHandlerConfig_ = ErrorHandlerConfig());
+    ErrorHandler() = default;
+    bool setConfig(const ErrorHandlerConfig& config);
 
     /**
      * @brief Called at 1KHz to check voltage and current-sensor errors.
@@ -70,6 +71,7 @@ public:
     ErrorStatus lastErrorStatus;
 
 private:
+    static bool isConfigValid(const ErrorHandlerConfig& config);
 
     Utils::Debouncer overUnderVoltageDebouncer;
     Utils::Debouncer overCurrentDebouncer;

@@ -14,7 +14,7 @@
 
 namespace Control
 {
-bool validatePIDParameters(const PIDParameters_t& parameters)
+bool isConfigValid(const PIDParameters_t& parameters)
 {
     return parameters.outputLimit >= 0.0f &&
            parameters.updateFrequency > 0.0f &&
@@ -27,14 +27,9 @@ PositionalPID::PositionalPID()
     this->reset();
 }
 
-PositionalPID::PositionalPID(const PIDParameters_t& parameters_)
+bool PositionalPID::setConfig(const PIDParameters_t& parameters_)
 {
-    this->setParameters(parameters_);
-}
-
-bool PositionalPID::setParameters(const PIDParameters_t& parameters_)
-{
-    if(!validatePIDParameters(parameters_))
+    if(!isConfigValid(parameters_))
         return false;
     
     this->parameters = parameters_;

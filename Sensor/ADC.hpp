@@ -56,7 +56,7 @@ public:
     AnalogValues analogValues;
     ADCCalibrationData adcCalibrationData;
 
-    ADC(ADCCalibrationData adcCalibrationData_ = ADCCalibrationData()) : adcCalibrationData(adcCalibrationData_) {}
+    ADC() = default;
 
     void updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB, uint16_t rawIC);
     void updateRawVbus(uint16_t rawVbus);
@@ -67,7 +67,14 @@ public:
     bool checkStability();
     void resetStabilityChecker();
 
+    const ADCCalibrationData& getConfig() const
+    {
+        return adcCalibrationData;
+    }
+    bool setConfig(const ADCCalibrationData& calibrationData);
+
 private:
+    static bool isConfigValid(const ADCCalibrationData& calibrationData);
     Utils::StatisticsCalculator IAStatisticsCalculator;
     Utils::StatisticsCalculator IBStatisticsCalculator;
     Utils::StatisticsCalculator ICStatisticsCalculator;

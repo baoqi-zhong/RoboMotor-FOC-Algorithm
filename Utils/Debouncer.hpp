@@ -19,12 +19,17 @@ namespace Utils
 class Debouncer
 {
 public:
-    void init(uint32_t activeTimeout_ = 10, uint32_t inactiveTimeout_ = 10)
+    bool init(uint32_t activeTimeout_ = 10, uint32_t inactiveTimeout_ = 10)
     {
-        activeTimeout = activeTimeout_ > 0 ? activeTimeout_ : 1;
-        inactiveTimeout = inactiveTimeout_ > 0 ? inactiveTimeout_ : 1;
-        activeThreshold = static_cast<uint64_t>(activeTimeout) * inactiveTimeout;
+        if(activeTimeout_ == 0 || inactiveTimeout_ == 0 ||
+           activeTimeout_ > UINT32_MAX / inactiveTimeout_)
+            return false;
+
+        activeTimeout = activeTimeout_;
+        inactiveTimeout = inactiveTimeout_;
+        activeThreshold = activeTimeout * inactiveTimeout;
         reset();
+        return true;
     }
 
     Debouncer(uint32_t timeout = 10) { init(timeout, timeout); }
@@ -39,7 +44,11 @@ public:
         {
             if (counter < activeThreshold)
             {
-                counter += inactiveTimeout;
+                const uint32_t remaining =
+                    activeThreshold - counter;
+                counter += remaining < inactiveTimeout
+                               ? remaining
+                               : inactiveTimeout;
             }
 
             if (counter >= activeThreshold)
@@ -81,9 +90,9 @@ public:
 private:
     uint32_t activeTimeout      = 1;
     uint32_t inactiveTimeout    = 1;
-    uint64_t activeThreshold    = 1;
+    uint32_t activeThreshold    = 1;
 
-    uint64_t counter            = 0;
+    uint32_t counter            = 0;
     bool outputActive           = false;
 };
 

@@ -31,13 +31,37 @@ namespace Control::ErrorHandler
 // static volatile __attribute__((section (".noinit"))) uint32_t hotStartMagicNumber;
 // static volatile __attribute__((section (".noinit"))) uint32_t hardfaultCounter;
 
-ErrorHandler::ErrorHandler(const ErrorHandlerConfig& errorHandlerConfig_) 
-    : errorHandlerConfig(errorHandlerConfig_)
+bool ErrorHandler::isConfigValid(const ErrorHandlerConfig& config)
 {
-    overUnderVoltageDebouncer.init(errorHandlerConfig.overUnderVoltageTimeout, errorHandlerConfig.overUnderVoltageTimeout);
-    overCurrentDebouncer.init(errorHandlerConfig.overCurrentTimeout, errorHandlerConfig.overCurrentTimeout);
-    currentSensorErrorDebouncer.init(errorHandlerConfig.overCurrentTimeout << 4, errorHandlerConfig.overCurrentTimeout << 4);
+    return config.underVoltageThreshold >= 0.0f &&
+           config.overVoltageThreshold > config.underVoltageThreshold &&
+           config.overCurrentThreshold > 0.0f &&
+           config.autoRecoveryTimeout > 0U &&
+           config.overUnderVoltageTimeout > 0U &&
+           config.overCurrentTimeout > 0U &&
+           config.overCurrentTimeout <= UINT32_MAX / 16U;
+}
+
+bool ErrorHandler::setConfig(const ErrorHandlerConfig& config)
+{
+    if(!isConfigValid(config))
+        return false;
+
+    const uint32_t currentSensorTimeout = config.overCurrentTimeout << 4U;
+    if(!overUnderVoltageDebouncer.init(
+           config.overUnderVoltageTimeout,
+           config.overUnderVoltageTimeout) ||
+       !overCurrentDebouncer.init(
+           config.overCurrentTimeout,
+           config.overCurrentTimeout) ||
+       !currentSensorErrorDebouncer.init(
+           currentSensorTimeout,
+           currentSensorTimeout))
+        return false;
+
+    errorHandlerConfig = config;
     clearError();
+    return true;
 }
 
 // 以 1KHz 频率调用

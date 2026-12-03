@@ -26,6 +26,29 @@
 
 namespace Sensor::ADC
 {
+bool ADC::isConfigValid(
+    const ADCCalibrationData& calibrationData)
+{
+    return calibrationData.IAGain != 0.0f &&
+           calibrationData.IBGain != 0.0f &&
+           calibrationData.ICGain != 0.0f &&
+           calibrationData.VbusGain > 0.0f &&
+           calibrationData.vbusStabilityMin >= 0.0f &&
+           calibrationData.vbusStabilityMax > calibrationData.vbusStabilityMin &&
+           calibrationData.currentStabilityMinMax > 0.0f &&
+           calibrationData.currentStabilityVarianceThreshold >= 0.0f &&
+           calibrationData.vbusStabilityVarianceThreshold >= 0.0f;
+}
+
+bool ADC::setConfig(const ADCCalibrationData& calibrationData)
+{
+    if(!isConfigValid(calibrationData))
+        return false;
+
+    adcCalibrationData = calibrationData;
+    return true;
+}
+
 void ADC::updatePhaseCurrent(float IA, float IB, float IC)
 {
     analogValues.measuredIA = IA;
@@ -96,9 +119,12 @@ bool ADC::checkStability()
         return false;
     }
 
-    adcCalibrationData.IAOffset += IAStatisticsCalculator.getMean() / adcCalibrationData.IAGain;
-    adcCalibrationData.IBOffset += IBStatisticsCalculator.getMean() / adcCalibrationData.IBGain;
-    adcCalibrationData.ICOffset += ICStatisticsCalculator.getMean() / adcCalibrationData.ICGain;
+    adcCalibrationData.IAOffset += static_cast<int32_t>(
+        IAStatisticsCalculator.getMean() / adcCalibrationData.IAGain);
+    adcCalibrationData.IBOffset += static_cast<int32_t>(
+        IBStatisticsCalculator.getMean() / adcCalibrationData.IBGain);
+    adcCalibrationData.ICOffset += static_cast<int32_t>(
+        ICStatisticsCalculator.getMean() / adcCalibrationData.ICGain);
     return true;
 }
 

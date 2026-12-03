@@ -229,7 +229,7 @@ struct CalibratorConfig
 {
     Motor::MotorFeedbackSnapshot* feedback = nullptr;
     Motor::MotorControlSnapshot* control = nullptr;
-    Sensor::ADC::ADCCalibrationData* adcCalibrationData = nullptr;
+    Sensor::ADC::ADC* adc = nullptr;
     Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder = nullptr;
     Sensor::Encoder* encoder = nullptr;
     MotionController::MotionController* motionController = nullptr;

@@ -38,10 +38,14 @@ struct SinCosEncoderCalibrationData
 class SinCosEncoder
 {
 public:
-    void setCalibrationData(const SinCosEncoderCalibrationData& calibrationData_)
+    bool setConfig(const SinCosEncoderCalibrationData& calibrationData_)
     {
+        if(!isConfigValid(calibrationData_))
+            return false;
+
         calibrationData = calibrationData_;
         lastAngle = 0;
+        return true;
     }
 
     /**
@@ -58,12 +62,22 @@ public:
     uint16_t getRawB() const { return rawB; }
     float getCalibratedA() const { return calibratedA; }
     float getCalibratedB() const { return calibratedB; }
-    const SinCosEncoderCalibrationData& getCalibrationData() const
+    const SinCosEncoderCalibrationData& getConfig() const
     {
         return calibrationData;
     }
-
 private:
+    static bool isConfigValid(
+        const SinCosEncoderCalibrationData& calibrationData_)
+    {
+        const float determinant =
+            calibrationData_.inverseGain[0] *
+                calibrationData_.inverseGain[3] -
+            calibrationData_.inverseGain[1] *
+                calibrationData_.inverseGain[2];
+        return determinant != 0.0f;
+    }
+
     SinCosEncoderCalibrationData calibrationData = {};
     uint16_t lastAngle = 0;
 
