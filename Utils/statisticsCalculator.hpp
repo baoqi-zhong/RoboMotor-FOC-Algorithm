@@ -22,7 +22,7 @@ class StatisticsCalculator
 public:
     StatisticsCalculator(float dropRate = 0);
     void reset();
-    void setDropRate(float dropRate);
+    bool setDropRate(float dropRate);
     void addData(float data);
     
     uint32_t getCount() { return this->n; }

@@ -17,14 +17,13 @@
 namespace Utils::Trigonometric
 {
 
-void init();
+bool init();
 
 /**
  * @brief Calculate sin/cos from an electric angle in Q16 format.
  * @param angle Unsigned Q16 angle. One revolution is 65536 counts.
  */
 void sinCos(uint16_t angle, float* sinValue, float* cosValue);
-void sinCosMultiply(float value, uint16_t angle, float* sinMulValue, float* cosMulValue);
 uint16_t phaseQ16(float y, float x);
 
 } // namespace Utils::Trigonometric

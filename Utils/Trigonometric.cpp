@@ -49,11 +49,6 @@ float clampCordicInput(float value)
     return CLAMP(value, CORDIC_MIN_FLOAT, CORDIC_MAX_FLOAT);
 }
 
-int32_t singleFloatToCordic15(float value)
-{
-    return static_cast<int32_t>(clampCordicInput(value) * 0x8000) & 0xFFFF;
-}
-
 int32_t dualFloatToCordic15(float lowValue, float highValue)
 {
     int32_t high = static_cast<int32_t>(clampCordicInput(highValue) * 0x8000) << 16;
@@ -200,7 +195,7 @@ float softwareAtan2(float y, float x)
 } // namespace
 #endif
 
-void init()
+bool init()
 {
 #if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_ST_CORDIC
     CORDIC_ConfigTypeDef cordicConfig;
@@ -211,10 +206,12 @@ void init()
     cordicConfig.NbWrite = CORDIC_NBWRITE_1;
     cordicConfig.NbRead = CORDIC_NBREAD_1;
     cordicConfig.Precision = CORDIC_PRECISION_8CYCLES;
-    HAL_CORDIC_Configure(&hcordic, &cordicConfig);
+    if(HAL_CORDIC_Configure(&hcordic, &cordicConfig) != HAL_OK)
+        return false;
 
     setFunction(CORDIC_FUNCTION_SINE);
 #endif
+    return true;
 }
 
 void sinCos(uint16_t angle, float* sinValue, float* cosValue)
@@ -229,25 +226,6 @@ void sinCos(uint16_t angle, float* sinValue, float* cosValue)
     *cosValue = cosf(angleRadians);
 #elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
     softwareSinCos(angle, sinValue, cosValue);
-#endif
-}
-
-void sinCosMultiply(float value, uint16_t angle, float* sinMulValue, float* cosMulValue)
-{
-#if TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_ST_CORDIC
-    setFunction(CORDIC_FUNCTION_SINE);
-    hcordic.Instance->WDATA = (singleFloatToCordic15(value) << 16) | angle;
-    cordic15ToDualFloat(static_cast<int32_t>(hcordic.Instance->RDATA), sinMulValue, cosMulValue);
-#elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_LIBM
-    const float angleRadians = q16ToRadians(angle);
-    *sinMulValue = value * sinf(angleRadians);
-    *cosMulValue = value * cosf(angleRadians);
-#elif TRIGONOMETRIC_BACKEND == TRIGONOMETRIC_BACKEND_SOFTWARE
-    float sinValue = 0.0f;
-    float cosValue = 0.0f;
-    softwareSinCos(angle, &sinValue, &cosValue);
-    *sinMulValue = value * sinValue;
-    *cosMulValue = value * cosValue;
 #endif
 }
 

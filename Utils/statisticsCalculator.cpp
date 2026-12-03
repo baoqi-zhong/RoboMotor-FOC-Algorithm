@@ -18,17 +18,25 @@ void StatisticsCalculator::reset()
     this->dropCounter = 0;
 }
 
-void StatisticsCalculator::setDropRate(float dropRate)
+bool StatisticsCalculator::setDropRate(float dropRate)
 {
-    if(dropRate == 0)
+    if(!(dropRate >= 0.0f && dropRate < 1.0f))
     {
         this->dropPeriod = 0;
-    }
-    else
-    {
-        this->dropPeriod = 1.0f / (1.0f - dropRate);    
+        this->dropCounter = 0;
+        return false;
     }
 
+    if(dropRate == 0.0f)
+    {
+        this->dropPeriod = 0;
+        this->dropCounter = 0;
+        return true;
+    }
+
+    this->dropPeriod = static_cast<uint32_t>(1.0f / (1.0f - dropRate));
+    this->dropCounter = 0;
+    return true;
 }
 
 void StatisticsCalculator::addData(float data)

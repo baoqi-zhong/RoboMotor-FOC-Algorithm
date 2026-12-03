@@ -14,6 +14,14 @@
 
 namespace Control
 {
+bool validatePIDParameters(const PIDParameters_t& parameters)
+{
+    return parameters.outputLimit >= 0.0f &&
+           parameters.updateFrequency > 0.0f &&
+           parameters.alpha >= 0.0f &&
+           parameters.alpha <= 1.0f;
+}
+
 PositionalPID::PositionalPID()
 {
     this->reset();
@@ -24,14 +32,14 @@ PositionalPID::PositionalPID(const PIDParameters_t& parameters_)
     this->setParameters(parameters_);
 }
 
-void PositionalPID::setParameters(const PIDParameters_t& parameters_)
+bool PositionalPID::setParameters(const PIDParameters_t& parameters_)
 {
-    parameters_.outputLimit >= 0.0f;
-    parameters_.updateFrequency > 0.0f;
-    parameters_.alpha >= 0.0f && parameters_.alpha <= 1.0f;
+    if(!validatePIDParameters(parameters_))
+        return false;
     
     this->parameters = parameters_;
     this->reset();
+    return true;
 }
 
 

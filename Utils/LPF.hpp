@@ -12,23 +12,30 @@
 
 #pragma once
 
-#include "stdint.h"
-
 namespace Utils
 {
 class LPF
 {
 public:
-    LPF(float alpha_ = 0.1f) : alpha(alpha_), lastValue(0.0f) {}
-    void setAlpha(float alpha_) { this->alpha = alpha_; }
+    LPF(float alpha_ = 0.1f) { setAlpha(alpha_); }
+
+    bool setAlpha(float alpha_)
+    {
+        if(alpha_ < 0.0f || alpha_ > 1.0f) 
+            return false;
+
+        this->alpha = alpha_; 
+        return true; 
+    }
+
     float operator()(float value)
     {
         lastValue = alpha * value + (1.0f - alpha) * lastValue;
         return lastValue;
     }
-    
+
 private:
-    float alpha;
-    float lastValue;
+    float alpha     = 0.1f;
+    float lastValue = 0.0f;
 };
 } // namespace Utils

@@ -13,22 +13,25 @@
 #pragma once
 
 #include "stdint.h"
-#include "stdbool.h"
 
 namespace Utils
 {
 class Debouncer
 {
 public:
-    void init(uint16_t activeTimeout_ = 10, uint16_t inactiveTimeout_ = 10)
+    void init(uint32_t activeTimeout_ = 10, uint32_t inactiveTimeout_ = 10)
     {
         activeTimeout = activeTimeout_ > 0 ? activeTimeout_ : 1;
         inactiveTimeout = inactiveTimeout_ > 0 ? inactiveTimeout_ : 1;
-        activeThreshold = (uint32_t)activeTimeout * (uint32_t)inactiveTimeout;
+        activeThreshold = static_cast<uint64_t>(activeTimeout) * inactiveTimeout;
+        reset();
     }
 
-    Debouncer(uint16_t timeout = 10) { init(timeout, timeout); }
-    Debouncer(uint16_t activeTimeout_, uint16_t inactiveTimeout_) { init(activeTimeout_, inactiveTimeout_); }
+    Debouncer(uint32_t timeout = 10) { init(timeout, timeout); }
+    Debouncer(uint32_t activeTimeout_, uint32_t inactiveTimeout_)
+    {
+        init(activeTimeout_, inactiveTimeout_);
+    }
 
     bool operator()(bool currentStatus)
     {
@@ -76,11 +79,11 @@ public:
     }
 
 private:
-    uint16_t activeTimeout      = 1;
-    uint16_t inactiveTimeout    = 1;
-    uint32_t activeThreshold    = 1;
+    uint32_t activeTimeout      = 1;
+    uint32_t inactiveTimeout    = 1;
+    uint64_t activeThreshold    = 1;
 
-    uint32_t counter            = 0;
+    uint64_t counter            = 0;
     bool outputActive           = false;
 };
 
