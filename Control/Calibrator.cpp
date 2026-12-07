@@ -91,10 +91,11 @@ enum PhaseCurrentCalibrationStateIndex : uint8_t
 };
 #endif
 
-static Motor::MotorFeedbackSnapshot calibratorFeedback = {};
+static Motor::CalibratorFeedbackSnapshot calibratorFeedback = {};
+static uint32_t lastCalibratorFeedbackSequence = 0U;
 
 static bool waitForMotorReady();
-static bool waitForNextFeedback(bool failOnProtection = true);
+static bool waitForNextFeedback();
 static bool publishControl();
 #if (ENABLE_SINCOS_ENCODER_CALIBRATION || \
      ENABLE_ENCODER_COMPENSATION_CALIBRATION)
@@ -336,12 +337,13 @@ static bool waitForMotorReady()
         elapsed < calibratorMotorReadyTimeoutMs;
         elapsed++)
     {
-        if(calibratorConfig.feedback->pending)
+        const Motor::CalibratorFeedbackSnapshot feedback =
+            calibratorConfig.feedback->getCalibratorFeedbackSnapshot();
+        if(feedback.motorReady)
         {
-            if(!waitForNextFeedback(false))
-                return false;
-            if(calibratorFeedback.motionReady)
-                return true;
+            calibratorFeedback = feedback;
+            lastCalibratorFeedbackSequence = feedback.sequence;
+            return true;
         }
         HAL::PlatformDelay::milliseconds(1);
     }
@@ -354,13 +356,19 @@ static bool publishControl()
        calibratorConfig.feedback == nullptr)
         return false;
 
+    if(!calibratorConfig.feedback
+            ->getCalibratorFeedbackSnapshot()
+            .motorReady)
+        return false;
+
     for(uint32_t elapsed = 0;
         elapsed < calibratorControlAckTimeoutMs &&
         calibratorConfig.control->pending;
         elapsed++)
     {
-        if(calibratorConfig.feedback->pending &&
-           !calibratorConfig.feedback->motionReady)
+        if(!calibratorConfig.feedback
+                ->getCalibratorFeedbackSnapshot()
+                .motorReady)
             return false;
         HAL::PlatformDelay::milliseconds(1);
     }
@@ -388,26 +396,32 @@ static bool enterCurrentTorqueClosedLoop()
     return waitForNextFeedback();
 }
 
-static bool waitForNextFeedback(bool failOnProtection)
+static bool waitForNextFeedback()
 {
     if(calibratorConfig.feedback == nullptr)
         return false;
 
-    for(uint32_t elapsed = 0;
-        elapsed < calibratorFeedbackTimeoutMs &&
-        !calibratorConfig.feedback->pending;
-        elapsed++)
+    Motor::CalibratorFeedbackSnapshot feedback;
+    uint32_t elapsed = 0;
+    for(; elapsed < calibratorFeedbackTimeoutMs; elapsed++)
     {
+        feedback =
+            calibratorConfig.feedback->getCalibratorFeedbackSnapshot();
+        if(!feedback.motorReady)
+        {
+            calibratorFeedback = feedback;
+            lastCalibratorFeedbackSequence = feedback.sequence;
+            return false;
+        }
+        if(feedback.sequence != lastCalibratorFeedbackSequence)
+            break;
         HAL::PlatformDelay::milliseconds(1);
     }
-    if(!calibratorConfig.feedback->pending)
+    if(elapsed >= calibratorFeedbackTimeoutMs)
         return false;
 
-    calibratorFeedback = *calibratorConfig.feedback;
-    calibratorConfig.feedback->pending = false;
-
-    if(failOnProtection && calibratorFeedback.protectionActive)
-        return false;
+    calibratorFeedback = feedback;
+    lastCalibratorFeedbackSequence = feedback.sequence;
 
     updateRawEncoderAccumulation();
     return true;

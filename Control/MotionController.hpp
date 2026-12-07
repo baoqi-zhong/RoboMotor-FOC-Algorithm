@@ -89,6 +89,7 @@ public:
 
     MotionControllerInput& getInput() { return input; }
     const MotionControllerConfig& getConfig() const { return config; }
+    float getMeasuredIq() const { return foc.getMeasuredIq(); }
     bool setConfig(const MotionControllerConfig& config_);
 
     void switchMotionControlMode(MotionControlMode motionControlMode_, 
