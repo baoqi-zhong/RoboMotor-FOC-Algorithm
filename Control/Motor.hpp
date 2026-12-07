@@ -11,6 +11,8 @@
  */
 #pragma once
 
+#include <assert.h>
+
 #include "stdint.h"
 
 #include "ADC.hpp"
@@ -42,7 +44,7 @@ public:
     {
     }
 
-    void init();
+    void init(uint32_t highFrequencyHz_);
 
     void run1KhzLoop();
     void run4KhzLoop();
@@ -66,10 +68,29 @@ public:
 
     MotorControlSnapshot controlSnapshot;
     MotorFeedbackSnapshot feedbackSnapshot;
+
+private:
+    void runScheduledLoops();
+
+    uint32_t highFrequencyLoopsPer4Khz = 0;
+    uint32_t highFrequencyLoopsPer1Khz = 0;
+    uint32_t highFrequencyLoopPhase = 0;
 };
 
-inline void MotorController::init()
+inline void MotorController::init(uint32_t highFrequencyHz_)
 {
+    assert(highFrequencyHz_ >= 8000U);
+    assert(highFrequencyHz_ % 4000U == 0U);
+
+    if(highFrequencyHz_ < 8000U || highFrequencyHz_ % 4000U != 0U)
+    {
+        return;
+    }
+
+    highFrequencyLoopsPer4Khz = highFrequencyHz_ / 4000U;
+    highFrequencyLoopsPer1Khz = highFrequencyHz_ / 1000U;
+
+    highFrequencyLoopPhase = 0U;
     triggerRecover = true;
 }
 
@@ -203,16 +224,47 @@ inline void MotorController::runHighFreqLoop()
         if(errorHandler.checkErrorHighFreq(adc.analogValues))
         {
             disableMotor();
-            return;
         }
-
-        FOC::FOCOutput& focOutput = motionController.runHighFreqLoop(false);
-        hardware.setPWMDutyCycle(focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
+        else
+        {
+            FOC::FOCOutput& focOutput = motionController.runHighFreqLoop(false);
+            hardware.setPWMDutyCycle(
+                focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
+        }
     }
     else
     {
         /* 非 Running 模式下, 只进行 Sensing */
         motionController.runHighFreqLoop(true);
+    }
+
+    runScheduledLoops();
+}
+
+inline void MotorController::runScheduledLoops()
+{
+    if(highFrequencyLoopsPer1Khz == 0U)
+        return;
+
+    /*
+     * Run 1 kHz on the last high-frequency slot before the next 4 kHz slot.
+     * so a high-frequency tick runs at most one sub-loop.
+     */
+    if(highFrequencyLoopPhase == highFrequencyLoopsPer1Khz - 1U)
+    {
+        run1KhzLoop();
+    }
+    else if(highFrequencyLoopPhase == 0U ||
+            highFrequencyLoopPhase == highFrequencyLoopsPer4Khz ||
+            highFrequencyLoopPhase == 2U * highFrequencyLoopsPer4Khz ||
+            highFrequencyLoopPhase == 3U * highFrequencyLoopsPer4Khz)
+    {
+        run4KhzLoop();
+    }
+
+    if(++highFrequencyLoopPhase >= highFrequencyLoopsPer1Khz)
+    {
+        highFrequencyLoopPhase = 0U;
     }
 }
 
