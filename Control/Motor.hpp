@@ -14,10 +14,8 @@
 #include "stdint.h"
 
 #include "ADC.hpp"
-#include "Trigonometric.hpp"
 #include "Encoder.hpp"
 #include "ErrorHandler.hpp"
-#include "FOC.hpp"
 #include "MotorHardware.hpp"
 #include "MotionController.hpp"
 #include "MotorSnapshot.hpp"

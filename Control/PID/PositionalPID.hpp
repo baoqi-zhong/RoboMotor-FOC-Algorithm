@@ -15,7 +15,7 @@
 
 namespace Control
 {
-struct PIDParameters_t
+struct PIDParameters
 {
     float kPonError         = 0.0f;
     float kIonError         = 0.0f;
@@ -27,20 +27,20 @@ struct PIDParameters_t
     float updateFrequency   = 1000.0f;
 };
 
-bool isConfigValid(const PIDParameters_t& parameters);
+bool isConfigValid(const PIDParameters& parameters);
 
 class PositionalPID
 {
 public:
     PositionalPID();
-    bool setConfig(const PIDParameters_t& parameters_);
-    PIDParameters_t getConfig() const { return this->parameters; }
+    bool setConfig(const PIDParameters& parameters_);
+    PIDParameters getConfig() const { return this->parameters; }
     void setOutputLimit(float outputLimit_) { this->parameters.outputLimit = outputLimit_; }
     float operator()(float target, float measurement);
     void reset();
     
 private:
-    PIDParameters_t parameters;
+    PIDParameters parameters;
 
     uint8_t firstUpdate     = 1;
     float target            = 0.0f;

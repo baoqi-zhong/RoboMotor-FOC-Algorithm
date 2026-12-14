@@ -18,18 +18,20 @@ namespace HAL
 class MotorHardware
 {
 public:
+    virtual ~MotorHardware() = default;
+
     /* enable 并清除 Fault, 为启动做准备 */
     virtual void prepareGateDriver() {};
     /* 处于启动期间或者 Fault 状态需要返回 false */
     virtual bool isGateDriverReady() {return true;};
-    virtual inline void disableGateDriver() = 0;
+    virtual void disableGateDriver() = 0;
 
-    virtual inline void enableLowSideMosfet() = 0;
-    virtual inline void enableHighSideMosfet() = 0;
-    virtual inline void setPWMDutyCycle(float dutyCycleA, float dutyCycleB, float dutyCycleC) = 0;
+    virtual void enableLowSideMosfet() = 0;
+    virtual void enableHighSideMosfet() = 0;
+    virtual void setPWMDutyCycle(float dutyCycleA, float dutyCycleB, float dutyCycleC) = 0;
 
-    virtual inline void enterCurrentCalibrationMode() {};
-    virtual inline void exitCurrentCalibrationMode() {};
+    virtual void enterCurrentCalibrationMode() {};
+    virtual void exitCurrentCalibrationMode() {};
 
 };
     

@@ -16,7 +16,7 @@
 
 namespace Control::FOC
 {
-bool isConfigValid(const FocConfig& config)
+bool isConfigValid(const FOCConfig& config)
 {
     return config.phaseResistance >= 0.0f &&
            config.phaseInductance >= 0.0f &&
@@ -25,7 +25,7 @@ bool isConfigValid(const FocConfig& config)
            Control::isConfigValid(config.IdPIDParameters);
 }
 
-bool FOC::setConfig(const FocConfig& focConfig_)
+bool FOC::setConfig(const FOCConfig& focConfig_)
 {
     if(!isConfigValid(focConfig_))
         return false;
@@ -161,6 +161,14 @@ FOCOutput& FOC::voltageInverseTransform(
     // outputUbeta = outputUd * sinf(angle) + outputUq * cosf(angle);
     // outputDalpha = outputUalpha / measuredVbus;
     // outputDalpha = outputUalpha / measuredVbus;
+
+    if (VBus < 1e-3f)
+    {
+        focOutput.dutyA = 0.5f;
+        focOutput.dutyB = 0.5f;
+        focOutput.dutyC = 0.5f;
+        return focOutput;
+    }
 
     float cordicOutputSin;
     float cordicOutputCos;

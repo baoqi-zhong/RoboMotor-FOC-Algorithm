@@ -19,7 +19,7 @@ IncrementalPID::IncrementalPID()
     this->reset();
 }
 
-bool IncrementalPID::setConfig(const PIDParameters_t& parameters_)
+bool IncrementalPID::setConfig(const PIDParameters& parameters_)
 {
     if(!isConfigValid(parameters_))
         return false;
@@ -72,7 +72,7 @@ void IncrementalPID::reset()
     this->output                = 0.0f;
 }
 
-PIDParameters_t IncrementalPID::getConfig() const
+PIDParameters IncrementalPID::getConfig() const
 {
     return this->parameters;
 }

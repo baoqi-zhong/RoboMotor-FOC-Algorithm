@@ -43,10 +43,10 @@ struct MotionControllerConfig
 {
     float updateFrequency = 20000.0f;
 
-    FOC::FocConfig focConfig = {};
-    PIDParameters_t positionToCurrentPIDParameters;
-    PIDParameters_t positionToVelocityPIDParameters;
-    PIDParameters_t velocityToCurrentPIDParameters;
+    FOC::FOCConfig focConfig = {};
+    PIDParameters positionToCurrentPIDParameters;
+    PIDParameters positionToVelocityPIDParameters;
+    PIDParameters velocityToCurrentPIDParameters;
 
     float defaultIqLimit = 1.0f;
     float defaultVelocityLimit = 0.0f;

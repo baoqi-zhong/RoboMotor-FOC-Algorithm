@@ -12,24 +12,8 @@
 #include "ErrorHandler.hpp"
 #include "Math.hpp"
 
-#include "FOC.hpp"
-#include "IncrementalPID.hpp"
-#include "PositionalPID.hpp"
-#include "ADC.hpp"
-#include "InterBoard.hpp"
-#include "ADC.hpp"
-#include "Encoder.hpp"
-
 namespace Control::ErrorHandler
 {
-
-/*
-  启动之后写入一个 magic number, 
-  后续重启时检查这个 magic number, 如果读到了, 说明是不断电重启(热启动).
-  定义为 noinit 是为了保证这个变量在软件重启时不会被清零.
-*/
-// static volatile __attribute__((section (".noinit"))) uint32_t hotStartMagicNumber;
-// static volatile __attribute__((section (".noinit"))) uint32_t hardfaultCounter;
 
 bool ErrorHandler::isConfigValid(const ErrorHandlerConfig& config)
 {

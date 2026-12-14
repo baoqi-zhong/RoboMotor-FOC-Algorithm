@@ -20,17 +20,17 @@
 
 namespace Control::FOC
 {
-struct FocConfig
+struct FOCConfig
 {
     float phaseResistance;                  /* 相电阻, Ohm */
     float phaseInductance;                  /* 相电感, H */
     float kv;                               /* 电机速度常数, RPM/V */
 
-    PIDParameters_t IqPIDParameters;        /* q 轴电流环 PID 参数 */
-    PIDParameters_t IdPIDParameters;        /* d 轴电流环 PID 参数 */
+    PIDParameters IqPIDParameters;          /* q 轴电流环 PID 参数 */
+    PIDParameters IdPIDParameters;          /* d 轴电流环 PID 参数 */
 };
 
-bool isConfigValid(const FocConfig& config);
+bool isConfigValid(const FOCConfig& config);
 
 struct FOCSensingInput
 {
@@ -60,7 +60,7 @@ struct FOCOutput
 class FOC
 {
 public:
-    bool setConfig(const FocConfig& focConfig_);
+    bool setConfig(const FOCConfig& focConfig_);
 
     FOCSensingInput& getFOCSensingInput() { return focSensingInput; }
     const FOCSensingInput& getFOCSensingInput() const { return focSensingInput; }
@@ -90,7 +90,7 @@ public:
 private:
     FOCOutput& generateSVPWM(float Dalpha, float Dbeta);
 
-    FocConfig focConfig = {};
+    FOCConfig focConfig = {};
 
     FOCSensingInput focSensingInput;
     FOCControlInput focControlInput;

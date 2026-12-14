@@ -10,19 +10,7 @@
  * See the LICENSE file in the project root for full license text.
  */
 #include "ADC.hpp"
-#include "statisticsCalculator.hpp"
 #include "Math.hpp"
-
-/**
- * 所有电流和 hall 传感器的采样都使用 Injected Simultaneous Mode, 并分布在 ADC1 和 ADC2 上, 以保证采样的同步性.
- * 其他数据可以通过 ADC1/2 剩余的 Injected 或者任意 adc 的 Regular Channel 采样. 
- * 
- * Regular Channel 和 Injected Channel 同时使用时, 可能触发勘误表 
- * ADC channel 0 converted instead of the required ADC channel 错误.
- * 
- * 因此 Regular Conversion 不能使用一个独立的 timer 触发. 而是必须在 Injected Conversion 完成后, 
- * 由 Injected Conversion 的中断回调函数触发 Regular Conversion.
- */
 
 namespace Sensor::ADC
 {
@@ -71,6 +59,17 @@ void ADC::updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB, uint16_t rawIC)
     analogValues.measuredIB = (float)((int16_t)rawIB - adcCalibrationData.IBOffset) * adcCalibrationData.IBGain;
     analogValues.measuredIC = (float)((int16_t)rawIC - adcCalibrationData.ICOffset) * adcCalibrationData.ICGain;
     analogValues.measuredISum = analogValues.measuredIA + analogValues.measuredIB + analogValues.measuredIC;
+}
+
+void ADC::updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB)
+{
+    analogValues.rawIA = rawIA;
+    analogValues.rawIB = rawIB;
+    analogValues.rawIC = 0;
+    analogValues.measuredIA = (float)((int16_t)rawIA - adcCalibrationData.IAOffset) * adcCalibrationData.IAGain;
+    analogValues.measuredIB = (float)((int16_t)rawIB - adcCalibrationData.IBOffset) * adcCalibrationData.IBGain;
+    analogValues.measuredIC = -(analogValues.measuredIA + analogValues.measuredIB);
+    analogValues.measuredISum = 0.0f;
 }
 
 void ADC::updateRawVbus(uint16_t rawVbus)

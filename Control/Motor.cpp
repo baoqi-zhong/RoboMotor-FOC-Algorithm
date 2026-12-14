@@ -95,7 +95,6 @@ void MotorController::run1KhzLoop()
             adc.resetStabilityChecker();
             hardware.enterCurrentCalibrationMode();
 
-            /* 在真正进入下一个状态之前延迟 200 个周期 */
             delayCounter = errorHandler.errorHandlerConfig.autoRecoveryTimeout;
             timeoutCounter = 100; /* 等待 ADC 校准成功，最多等待 100 个周期后重试 */
             state = MotorState::ADCCalibrating;

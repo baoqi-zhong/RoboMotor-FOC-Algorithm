@@ -12,7 +12,7 @@
 #pragma once
 
 #include "stdint.h"
-#include "statisticsCalculator.hpp"
+#include "StatisticsCalculator.hpp"
 
 namespace Sensor::ADC
 {
@@ -59,6 +59,7 @@ public:
     ADC() = default;
 
     void updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB, uint16_t rawIC);
+    void updateRawPhaseCurrent(uint16_t rawIA, uint16_t rawIB);
     void updateRawVbus(uint16_t rawVbus);
 
     void updatePhaseCurrent(float IA, float IB, float IC);

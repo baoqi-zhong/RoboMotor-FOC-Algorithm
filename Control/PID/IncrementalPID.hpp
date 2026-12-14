@@ -21,14 +21,14 @@ class IncrementalPID
 {
 public:
     IncrementalPID();
-    bool setConfig(const PIDParameters_t& parameters_);
+    bool setConfig(const PIDParameters& parameters_);
     float operator()(float target_, float measurement_);
     void reset();
-    PIDParameters_t getConfig() const;
+    PIDParameters getConfig() const;
     void setOutput(float output_);
 
 private:
-    PIDParameters_t parameters;
+    PIDParameters parameters;
 
     uint8_t firstUpdate         = 1;
     float target            = 0.0f;

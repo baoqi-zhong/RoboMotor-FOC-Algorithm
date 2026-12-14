@@ -27,7 +27,7 @@ struct EncoderConfig
     uint16_t electricAngleZeroOffsetQ16 = 0;       /* Q16 electrical angle */
 
     float shaftReductionRatio           = 1.0f;     /* 编码器一圈, 输出轴多少圈 */
-    float sharftAngleZeroOffset         = 0.0f;     /* 输出轴 Q16 坐标系零点偏移 */
+    float shaftAngleZeroOffset         = 0.0f;     /* 输出轴 Q16 坐标系零点偏移 */
 
     /* Direct Q16 encoder-angle offsets, linearly interpolated between points. */
     int16_t compensationTable[64] = {0};
@@ -101,7 +101,7 @@ inline void Encoder::updateDerivedOutputs()
     Q16_electricAngularVelocity = static_cast<int32_t>(F16_encoderDifferenceLPF * encoderConfig.updateFrequency * encoderConfig.electricAngleReductionRatio);
     Q16_deltaElectricAngleLPF = static_cast<int32_t>(F16_encoderDifferenceLPF * encoderConfig.electricAngleReductionRatio);
 
-    const float outputPositionQ16 = Q16_accumulatedEncoder * encoderConfig.shaftReductionRatio - encoderConfig.sharftAngleZeroOffset;
+    const float outputPositionQ16 = Q16_accumulatedEncoder * encoderConfig.shaftReductionRatio - encoderConfig.shaftAngleZeroOffset;
     RAD_accumulatedShaftAngle = outputPositionQ16 * Q16_TO_RAD;
     RAD_shaftAngularVelocity = filteredVelocityScale * encoderConfig.shaftReductionRatio;
     RPM_shaftAngularVelocity = RAD_shaftAngularVelocity * RAD_PER_S_TO_RPM_RATIO;

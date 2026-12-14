@@ -1,4 +1,4 @@
-#include "statisticsCalculator.hpp"
+#include "StatisticsCalculator.hpp"
 
 namespace Utils
 {
