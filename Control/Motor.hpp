@@ -20,7 +20,7 @@
 #include "MotionController.hpp"
 #include "MotorSnapshot.hpp"
 
-namespace Control::Motor
+namespace Control
 {
 class MotorController
 {
@@ -42,12 +42,14 @@ public:
 
     void disableMotor();
 
+    bool submitControlInput(const MotionControllerInput& input);
+
     HAL::MotorHardware& hardware;
     Sensor::Encoder encoder;
-    Sensor::ADC::ADC adc;
-    ErrorHandler::ErrorHandler errorHandler;
+    Sensor::ADC adc;
+    ErrorHandler errorHandler;
 
-    Control::MotionController::MotionController motionController;
+    MotionController motionController;
 
     uint32_t delayCounter                           = 0;
     int32_t timeoutCounter                          = 0;
@@ -66,4 +68,4 @@ private:
     uint32_t highFrequencyLoopsPer1Khz = 0;
     uint32_t highFrequencyLoopPhase = 0;
 };
-} // namespace Control::Motor
+} // namespace Control

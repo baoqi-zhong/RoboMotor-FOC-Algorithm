@@ -11,7 +11,7 @@
  */
 #pragma once
 
-#include "Config.hpp"
+#include "FOCAlgorithmConfig.hpp"
 
 #if (HARDWARE_PLATFORM == HARDWARE_PLATFORM_STM32) && defined(HAL_CAN_MODULE_ENABLED)
 

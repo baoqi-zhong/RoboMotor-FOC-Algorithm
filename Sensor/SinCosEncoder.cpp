@@ -13,7 +13,7 @@
 
 #include "Trigonometric.hpp"
 
-namespace Sensor::SinCosEncoder
+namespace Sensor
 {
 
 uint16_t SinCosEncoder::update(uint16_t rawA_, uint16_t rawB_)
@@ -40,4 +40,4 @@ uint16_t SinCosEncoder::update(uint16_t rawA_, uint16_t rawB_)
     return lastAngle;
 }
 
-} // namespace Sensor::SinCosEncoder
+} // namespace Sensor

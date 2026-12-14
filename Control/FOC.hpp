@@ -18,7 +18,7 @@
 
 #include "stdint.h"
 
-namespace Control::FOC
+namespace Control
 {
 struct FOCConfig
 {
@@ -117,4 +117,4 @@ private:
     float outputDbeta               = 0.0f;
     uint16_t outputAngle            = 0;
 };
-} // namespace Control::FOC
+} // namespace Control

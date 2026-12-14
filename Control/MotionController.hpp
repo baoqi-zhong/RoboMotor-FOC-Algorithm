@@ -18,7 +18,7 @@
 #include "FOC.hpp"
 #include "PositionalPID.hpp"
 
-namespace Control::MotionController
+namespace Control
 {
 enum class MotionControlMode : uint8_t
 {
@@ -43,7 +43,7 @@ struct MotionControllerConfig
 {
     float updateFrequency = 20000.0f;
 
-    FOC::FOCConfig focConfig = {};
+    FOCConfig focConfig = {};
     PIDParameters positionToCurrentPIDParameters;
     PIDParameters positionToVelocityPIDParameters;
     PIDParameters velocityToCurrentPIDParameters;
@@ -84,7 +84,7 @@ struct MotionControllerState
 class MotionController
 {
 public:
-    MotionController(Sensor::Encoder& encoder_, Sensor::ADC::ADC& adc_) :
+    MotionController(Sensor::Encoder& encoder_, Sensor::ADC& adc_) :
         encoder(encoder_), adc(adc_) {}
 
     MotionControllerInput& getInput() { return input; }
@@ -102,7 +102,7 @@ public:
 
     void run1KhzLoop();
     void run4KhzLoop();
-    FOC::FOCOutput& runHighFreqLoop(bool sensingOnly);
+    FOCOutput& runHighFreqLoop(bool sensingOnly);
 
 private:
     static bool isConfigValid(const MotionControllerConfig& config_);
@@ -116,8 +116,8 @@ private:
     MotionControllerConfig config;
 
     Sensor::Encoder& encoder;
-    Sensor::ADC::ADC& adc;
-    FOC::FOC foc;
+    Sensor::ADC& adc;
+    FOC foc;
 
     Control::PositionalPID positionToCurrentPID;
     Control::PositionalPID positionToVelocityPID;
@@ -129,4 +129,4 @@ private:
     int32_t openLoopAngle = 0;              /* Q16 electrical angle, wraps at 32 bits */
     int32_t openLoopAngleRemainderQ16 = 0;  /* Fraction of one Q16 angle count */
 };
-} // namespace Control::MotionController
+} // namespace Control

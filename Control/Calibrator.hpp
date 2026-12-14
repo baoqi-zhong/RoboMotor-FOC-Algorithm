@@ -227,12 +227,12 @@ struct CalibrationResult
 
 struct CalibratorConfig
 {
-    Motor::MotorFeedbackSnapshot* feedback = nullptr;
-    Motor::MotorControlSnapshot* control = nullptr;
-    Sensor::ADC::ADC* adc = nullptr;
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder = nullptr;
+    MotorFeedbackSnapshot* feedback = nullptr;
+    MotorControlSnapshot* control = nullptr;
+    Sensor::ADC* adc = nullptr;
+    Sensor::SinCosEncoder* sinCosEncoder = nullptr;
     Sensor::Encoder* encoder = nullptr;
-    MotionController::MotionController* motionController = nullptr;
+    MotionController* motionController = nullptr;
 
     /* Motor electrical pole pairs. */
     uint8_t polePairs = 0;

@@ -14,7 +14,7 @@
 #include "stdint.h"
 #include "StatisticsCalculator.hpp"
 
-namespace Sensor::ADC
+namespace Sensor
 {
 struct ADCCalibrationData
 {
@@ -82,4 +82,4 @@ private:
     Utils::StatisticsCalculator VbusStatisticsCalculator;
 };
 
-} // namespace Sensor::ADC
+} // namespace Sensor

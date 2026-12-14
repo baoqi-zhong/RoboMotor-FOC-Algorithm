@@ -12,35 +12,35 @@
 
 #include "MotorSnapshot.hpp"
 
-namespace Control::Motor
+namespace Control
 {
 namespace
 {
 uint8_t getErrorStatusBits(
-    const Control::ErrorHandler::ErrorHandler::ErrorStatus& status)
+    const Control::ErrorHandler::ErrorStatus& status)
 {
     uint8_t result = 0U;
     if(status.overUnderVoltage)
-        result |= CANFeedbackErrorBits::overUnderVoltage;
+        result |= TelemetryFeedbackErrorBits::overUnderVoltage;
     if(status.overCurrent)
-        result |= CANFeedbackErrorBits::overCurrent;
+        result |= TelemetryFeedbackErrorBits::overCurrent;
     if(status.currentSensorError)
-        result |= CANFeedbackErrorBits::currentSensor;
+        result |= TelemetryFeedbackErrorBits::currentSensor;
     if(status.adcCalibrationTimeout)
-        result |= CANFeedbackErrorBits::adcCalibrationTimeout;
+        result |= TelemetryFeedbackErrorBits::adcCalibrationTimeout;
     if(status.gateDriverInitTimeout)
-        result |= CANFeedbackErrorBits::gateDriverInitTimeout;
+        result |= TelemetryFeedbackErrorBits::gateDriverInitTimeout;
     if(status.gateDriverError)
-        result |= CANFeedbackErrorBits::gateDriver;
+        result |= TelemetryFeedbackErrorBits::gateDriver;
     return result;
 }
 } // namespace
 
 MotorFeedbackSnapshot::MotorFeedbackSnapshot(
     Sensor::Encoder& encoder_,
-    Sensor::ADC::ADC& adc_,
-    Control::ErrorHandler::ErrorHandler& errorHandler_,
-    Control::MotionController::MotionController& motionController_)
+    Sensor::ADC& adc_,
+    Control::ErrorHandler& errorHandler_,
+    Control::MotionController& motionController_)
     : encoder(encoder_),
       adc(adc_),
       errorHandler(errorHandler_),
@@ -92,9 +92,9 @@ void MotorFeedbackSnapshot::update1Khz(
     {
         const float inverseSampleCount =
             1.0f / static_cast<float>(sampleCount);
-        canFeedbackSnapshot.measuredIq =
+        telemetryFeedbackSnapshot.measuredIq =
             measuredIqSum * inverseSampleCount;
-        canFeedbackSnapshot.RAD_shaftAngularVelocity =
+        telemetryFeedbackSnapshot.RAD_shaftAngularVelocity =
             RAD_shaftAngularVelocitySum * inverseSampleCount;
 
         const int32_t roundingOffset =
@@ -110,7 +110,7 @@ void MotorFeedbackSnapshot::update1Khz(
             static_cast<uint32_t>(
                 encoderPositionWindowStartQ16 +
                 static_cast<uint32_t>(averagedEncoderOffsetQ16));
-        canFeedbackSnapshot.Q16_encoder =
+        telemetryFeedbackSnapshot.Q16_encoder =
             static_cast<uint16_t>(filteredAccumulatedEncoderQ16);
 
         sampleCount = 0U;
@@ -138,8 +138,8 @@ void MotorFeedbackSnapshot::update1Khz(
         encoder.RAD_shaftAngularVelocity;
     calibratorFeedbackSnapshot.state = motorState;
 
-    canFeedbackSnapshot.sequence = nextSequence;
-    canFeedbackSnapshot.errorStatus = errorStatus;
+    telemetryFeedbackSnapshot.sequence = nextSequence;
+    telemetryFeedbackSnapshot.errorStatus = errorStatus;
 
     snapshotPublicationSequence.store(
         publicationSequence + 2U, std::memory_order_release);
@@ -165,9 +165,9 @@ MotorFeedbackSnapshot::getCalibratorFeedbackSnapshot() const
     return result;
 }
 
-CANFeedbackSnapshot MotorFeedbackSnapshot::getCANFeedbackSnapshot() const
+TelemetryFeedbackSnapshot MotorFeedbackSnapshot::getTelemetryFeedbackSnapshot() const
 {
-    CANFeedbackSnapshot result;
+    TelemetryFeedbackSnapshot result;
     while(true)
     {
         const uint32_t sequenceBefore =
@@ -175,7 +175,7 @@ CANFeedbackSnapshot MotorFeedbackSnapshot::getCANFeedbackSnapshot() const
         if((sequenceBefore & 1U) != 0U)
             continue;
 
-        result = canFeedbackSnapshot;
+        result = telemetryFeedbackSnapshot;
         if(snapshotPublicationSequence.load(std::memory_order_acquire) ==
            sequenceBefore)
             break;
@@ -183,4 +183,4 @@ CANFeedbackSnapshot MotorFeedbackSnapshot::getCANFeedbackSnapshot() const
 
     return result;
 }
-} // namespace Control::Motor
+} // namespace Control

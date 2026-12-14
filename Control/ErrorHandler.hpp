@@ -16,7 +16,7 @@
 #include "MotorHardware.hpp"
 #include "Debouncer.hpp"
 
-namespace Control::ErrorHandler
+namespace Control
 {
 struct ErrorHandlerConfig
 {
@@ -55,14 +55,14 @@ public:
      * @brief Called at 1KHz to check voltage and current-sensor errors.
      * @return 1 if caller should disable the motor.
      */
-    bool checkError1KHz(const Sensor::ADC::AnalogValues& analogValues,
+    bool checkError1KHz(const Sensor::AnalogValues& analogValues,
                            HAL::MotorHardware& motorHardware);
 
     /**
      * @brief Called synchronously with the current loop to check over-current.
      * @return 1 if caller should disable the motor.
      */
-    bool checkErrorHighFreq(const Sensor::ADC::AnalogValues& analogValues);
+    bool checkErrorHighFreq(const Sensor::AnalogValues& analogValues);
 
     void clearError();
 
@@ -77,4 +77,4 @@ private:
     Utils::Debouncer overCurrentDebouncer;
     Utils::Debouncer currentSensorErrorDebouncer;
 }; // class ErrorHandler
-} // namespace Control::ErrorHandler
+} // namespace Control

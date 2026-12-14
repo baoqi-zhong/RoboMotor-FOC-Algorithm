@@ -2,12 +2,12 @@
 
 #include "Math.hpp"
 
-namespace Control::MotionController
+namespace Control
 {
 bool MotionController::isConfigValid(const MotionControllerConfig& config_)
 {
     return config_.updateFrequency > 0.0f &&
-           FOC::isConfigValid(config_.focConfig) &&
+           Control::isConfigValid(config_.focConfig) &&
            Control::isConfigValid(config_.positionToCurrentPIDParameters) &&
            Control::isConfigValid(config_.positionToVelocityPIDParameters) &&
            Control::isConfigValid(config_.velocityToCurrentPIDParameters) &&
@@ -206,9 +206,9 @@ void MotionController::run4KhzLoop()
     state.targetIq = velocityToCurrentPID(state.targetVelocity, encoder.RAD_shaftAngularVelocity);
 }
 
-FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
+FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
 {
-    FOC::FOCSensingInput& focSensingInput = foc.getFOCSensingInput();
+    FOCSensingInput& focSensingInput = foc.getFOCSensingInput();
     focSensingInput.measuredIA = adc.analogValues.measuredIA;
     focSensingInput.measuredIB = adc.analogValues.measuredIB;
     focSensingInput.measuredIC = adc.analogValues.measuredIC;
@@ -232,7 +232,7 @@ FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
     case MotionControlMode::PositionToTorqueControl:
     case MotionControlMode::PositionSpeedToTorqueControl:
     {
-        FOC::FOCControlInput& focControlInput = foc.getFOCControlInput();
+        FOCControlInput& focControlInput = foc.getFOCControlInput();
         const float iqLimit = FABS(config.defaultIqLimit);
         focControlInput.targetIq =
             CLAMP(state.targetIq, -iqLimit, iqLimit);
@@ -269,7 +269,7 @@ FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
 
     case MotionControlMode::DirectDutyCycle:
     {
-        FOC::FOCOutput& output = foc.getFOCOutput();
+        FOCOutput& output = foc.getFOCOutput();
         output.dutyA = input.targetDutyA;
         output.dutyB = input.targetDutyB;
         output.dutyC = input.targetDutyC;
@@ -285,4 +285,4 @@ FOC::FOCOutput& MotionController::runHighFreqLoop(bool sensingOnly)
             0.0f);
     }
 }
-} // namespace Control::MotionController
+} // namespace Control

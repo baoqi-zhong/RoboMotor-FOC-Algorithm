@@ -14,7 +14,7 @@
 
 #include <math.h>
 
-namespace Control::FOC
+namespace Control
 {
 bool isConfigValid(const FOCConfig& config)
 {
@@ -269,4 +269,4 @@ FOCOutput& FOC::runHighFreqLoop(bool enableCurrentCloseLoop)
         outputUqWithFeedForward,
         outputUdWithFeedForward);
 }
-} // namespace Control::FOC
+} // namespace Control

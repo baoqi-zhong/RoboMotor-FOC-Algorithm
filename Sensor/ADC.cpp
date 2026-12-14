@@ -12,7 +12,7 @@
 #include "ADC.hpp"
 #include "Math.hpp"
 
-namespace Sensor::ADC
+namespace Sensor
 {
 bool ADC::isConfigValid(
     const ADCCalibrationData& calibrationData)
@@ -136,4 +136,4 @@ void ADC::resetStabilityChecker()
     VbusStatisticsCalculator.reset();
 }
 
-} // namespace Sensor::ADC
+} // namespace Sensor

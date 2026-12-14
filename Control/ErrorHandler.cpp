@@ -12,7 +12,7 @@
 #include "ErrorHandler.hpp"
 #include "Math.hpp"
 
-namespace Control::ErrorHandler
+namespace Control
 {
 
 bool ErrorHandler::isConfigValid(const ErrorHandlerConfig& config)
@@ -49,7 +49,7 @@ bool ErrorHandler::setConfig(const ErrorHandlerConfig& config)
 }
 
 // 以 1KHz 频率调用
-bool ErrorHandler::checkError1KHz(const Sensor::ADC::AnalogValues& analogValues,
+bool ErrorHandler::checkError1KHz(const Sensor::AnalogValues& analogValues,
                                      HAL::MotorHardware& motorHardware)
 {
     bool anyErrorOccur = false;
@@ -84,7 +84,7 @@ bool ErrorHandler::checkError1KHz(const Sensor::ADC::AnalogValues& analogValues,
     return anyErrorOccur;
 }
 
-bool ErrorHandler::checkErrorHighFreq(const Sensor::ADC::AnalogValues& analogValues)
+bool ErrorHandler::checkErrorHighFreq(const Sensor::AnalogValues& analogValues)
 {
     if(errorHandlerConfig.ignoreAllErrors)
         return false;
@@ -132,4 +132,4 @@ void ErrorHandler::clearError()
     currentSensorErrorDebouncer.reset();
 }
 
-} // namespace Control::ErrorHandler
+} // namespace Control

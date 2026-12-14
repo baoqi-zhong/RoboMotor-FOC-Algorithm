@@ -13,7 +13,7 @@
 
 #include "stdint.h"
 
-namespace Sensor::SinCosEncoder
+namespace Sensor
 {
 struct SinCosEncoderCalibrationData
 {
@@ -88,4 +88,4 @@ private:
     float calibratedB = 0.0f;
 };
 
-} // namespace Sensor::SinCosEncoder
+} // namespace Sensor

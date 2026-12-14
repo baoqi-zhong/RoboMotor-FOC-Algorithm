@@ -20,15 +20,45 @@
 #include "ErrorHandler.hpp"
 #include "MotionController.hpp"
 
-namespace Control::Motor
+namespace Control
 {
-/* Single-producer/single-consumer command mailbox. */
+/* Single-producer/single-consumer command mailbox (non-ISR -> 1 kHz ISR). */
 struct MotorControlSnapshot
 {
-    volatile bool pending = false;
-    MotionController::MotionControllerInput motionControllerInput;
+    std::atomic<bool> pending{false};
+    MotionControllerInput motionControllerInput;
+
+    bool trySubmit(const MotionControllerInput& input)
+    {
+        if(pending.load(std::memory_order_acquire))
+            return false;
+
+        motionControllerInput = input;
+        pending.store(true, std::memory_order_release);
+        return true;
+    }
+
+    void forceSubmit(const MotionControllerInput& input)
+    {
+        motionControllerInput = input;
+        pending.store(true, std::memory_order_release);
+    }
+
+    bool consume(MotionControllerInput& output)
+    {
+        if(!pending.load(std::memory_order_acquire))
+            return false;
+
+        output = motionControllerInput;
+        pending.store(false, std::memory_order_release);
+        return true;
+    }
 };
 
+/*
+ * Unfiltered instantaneous feedback dedicated to Calibrator routines so
+ * alignment, resistance estimation and encoder calibration observe raw values.
+ */
 struct CalibratorFeedbackSnapshot
 {
     uint32_t sequence   = 0;
@@ -51,7 +81,11 @@ struct CalibratorFeedbackSnapshot
     uint8_t state = 0;
 };
 
-struct CANFeedbackSnapshot
+/*
+ * 1 kHz box-averaged feedback for user-layer outer-loop control, fault
+ * monitoring and host telemetry.
+ */
+struct TelemetryFeedbackSnapshot
 {
     uint32_t sequence               = 0;
     float measuredIq                = 0.0f;
@@ -66,7 +100,7 @@ struct CANFeedbackSnapshot
     uint8_t errorStatus             = 0;
 };
 
-namespace CANFeedbackErrorBits
+namespace TelemetryFeedbackErrorBits
 {
 constexpr uint8_t overUnderVoltage      = 1U << 0U;
 constexpr uint8_t overCurrent           = 1U << 1U;
@@ -74,31 +108,31 @@ constexpr uint8_t currentSensor         = 1U << 2U;
 constexpr uint8_t adcCalibrationTimeout = 1U << 3U;
 constexpr uint8_t gateDriverInitTimeout = 1U << 4U;
 constexpr uint8_t gateDriver            = 1U << 5U;
-} // namespace CANFeedbackErrorBits
+} // namespace TelemetryFeedbackErrorBits
 
 class MotorFeedbackSnapshot
 {
 public:
     MotorFeedbackSnapshot(
         Sensor::Encoder& encoder_,
-        Sensor::ADC::ADC& adc_,
-        Control::ErrorHandler::ErrorHandler& errorHandler_,
-        Control::MotionController::MotionController& motionController_);
+        Sensor::ADC& adc_,
+        Control::ErrorHandler& errorHandler_,
+        Control::MotionController& motionController_);
 
     void updateHighFrequency();
     void update1Khz(bool motorRunning, uint8_t motorState);
 
     CalibratorFeedbackSnapshot getCalibratorFeedbackSnapshot() const;
-    CANFeedbackSnapshot getCANFeedbackSnapshot() const;
+    TelemetryFeedbackSnapshot getTelemetryFeedbackSnapshot() const;
 
 private:
     Sensor::Encoder& encoder;
-    Sensor::ADC::ADC& adc;
-    Control::ErrorHandler::ErrorHandler& errorHandler;
-    Control::MotionController::MotionController& motionController;
+    Sensor::ADC& adc;
+    Control::ErrorHandler& errorHandler;
+    Control::MotionController& motionController;
 
     CalibratorFeedbackSnapshot calibratorFeedbackSnapshot;
-    CANFeedbackSnapshot canFeedbackSnapshot;
+    TelemetryFeedbackSnapshot telemetryFeedbackSnapshot;
 
     /*
      * High-frequency accumulation. Executing a box average at 1 kHz rejects
@@ -127,4 +161,4 @@ private:
     /* Seqlock for coherent reads from non-ISR contexts. */
     std::atomic<uint32_t> snapshotPublicationSequence {0U};
 };
-} // namespace Control::Motor
+} // namespace Control

@@ -11,7 +11,7 @@
  */
 #pragma once
 
-#include "Config.hpp"
+#include "FOCAlgorithmConfig.hpp"
 #include "stdint.h"
 
 namespace Utils::Trigonometric

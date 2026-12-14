@@ -14,7 +14,7 @@
 
 #include <assert.h>
 
-namespace Control::Motor
+namespace Control
 {
 MotorController::MotorController(HAL::MotorHardware& hardware_)
     : hardware(hardware_),
@@ -46,6 +46,11 @@ void MotorController::disableMotor()
     state = MotorState::Stop;
 }
 
+bool MotorController::submitControlInput(const MotionControllerInput& input)
+{
+    return controlSnapshot.trySubmit(input);
+}
+
 void MotorController::run1KhzLoop()
 {
     if (delayCounter > 0)
@@ -59,15 +64,13 @@ void MotorController::run1KhzLoop()
         timeoutCounter -= 1;
     }
 
-    if(controlSnapshot.pending)
+    MotionControllerInput pendingInput;
+    if(controlSnapshot.consume(pendingInput))
     {
         motionController.switchMotionControlMode(
-            controlSnapshot.motionControllerInput.motionControlMode,
-            controlSnapshot.motionControllerInput.torqueControlMode
-        );
-        motionController.getInput() = controlSnapshot.motionControllerInput;
-
-        controlSnapshot.pending = false;
+            pendingInput.motionControlMode,
+            pendingInput.torqueControlMode);
+        motionController.getInput() = pendingInput;
     }
 
     /* Running 状态下保证最低延迟和最常见情况 */
@@ -171,7 +174,7 @@ void MotorController::runHighFreqLoop()
         }
         else
         {
-            FOC::FOCOutput& focOutput = motionController.runHighFreqLoop(false);
+            FOCOutput& focOutput = motionController.runHighFreqLoop(false);
             hardware.setPWMDutyCycle(
                 focOutput.dutyA, focOutput.dutyB, focOutput.dutyC);
         }
@@ -217,4 +220,4 @@ void MotorController::runLoopScheduler()
     }
 }
 
-} // namespace Control::Motor
+} // namespace Control

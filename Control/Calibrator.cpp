@@ -13,7 +13,7 @@
 
 #include <math.h>
 
-#include "Config.hpp"
+#include "FOCAlgorithmConfig.hpp"
 #include "Math.hpp"
 #include "PlatformDelay.hpp"
 
@@ -42,7 +42,7 @@ CalibratorStatus calibratorStatus = {};
 CalibrationResult calibratorResult = {};
 
 static CalibratorConfig calibratorConfig;
-static MotionController::MotionControllerInput calibratorMotionControllerInput;
+static MotionControllerInput calibratorMotionControllerInput;
 
 #if ENABLE_CURRENT_SENSE_CALIBRATION
 constexpr uint16_t calibratorCurrentCalibrationTransitionTicks = 200;
@@ -91,7 +91,7 @@ enum PhaseCurrentCalibrationStateIndex : uint8_t
 };
 #endif
 
-static Motor::CalibratorFeedbackSnapshot calibratorFeedback = {};
+static CalibratorFeedbackSnapshot calibratorFeedback = {};
 static uint32_t lastCalibratorFeedbackSequence = 0U;
 
 static bool waitForMotorReady();
@@ -144,20 +144,20 @@ enum class SinCosSamplingMode : uint8_t
 };
 
 static bool runSinCosEncoderRoughCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    Sensor::SinCosEncoder* sinCosEncoder);
 static bool applyRoughSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    Sensor::SinCosEncoder* sinCosEncoder);
 static bool runSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    Sensor::SinCosEncoder* sinCosEncoder);
 static bool runSinCosEncoderMotion(
     bool reverse,
     uint8_t revolutions,
     SinCosSamplingMode samplingMode,
-    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    const Sensor::SinCosEncoder* sinCosEncoder);
 static bool measureSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    Sensor::SinCosEncoder* sinCosEncoder);
 static bool applySinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder);
+    Sensor::SinCosEncoder* sinCosEncoder);
 static bool measureAverageElectricAngleQ16(uint16_t& averageQ16);
 static CalibratorFailureReason calibrateEncoderElectricAngleZero();
 #endif
@@ -241,11 +241,10 @@ bool start(const CalibratorConfig& config)
         calibratorStatus.runState = calibratorRunStateFailed;
         calibratorStatus.failureReason = reason;
         calibratorStatus.phase = calibratorPhaseFailed;
-        calibratorConfig.control->motionControllerInput =
-            MotionController::MotionControllerInput{
-                .motionControlMode = MotionController::MotionControlMode::OpenLoopVoltageControl
-            };
-        calibratorConfig.control->pending = true;
+        calibratorConfig.control->forceSubmit(
+            MotionControllerInput{
+                .motionControlMode = MotionControlMode::OpenLoopVoltageControl
+            });
         return false;
     };
 
@@ -282,14 +281,14 @@ bool start(const CalibratorConfig& config)
         return fail(prerequisiteFailure);
 #endif
 
-    Sensor::ADC::ADCCalibrationData adcCalibrationData =
+    Sensor::ADCCalibrationData adcCalibrationData =
         calibratorConfig.adc->getConfig();
     adcCalibrationData.IAGain *= calibratorResult.adcGainCorrectionA;
     adcCalibrationData.IBGain *= calibratorResult.adcGainCorrectionB;
     if(!calibratorConfig.adc->setConfig(adcCalibrationData))
         return fail(calibratorFailurePhaseCurrentCalibration);
 
-    MotionController::MotionControllerConfig motionControllerConfig =
+    MotionControllerConfig motionControllerConfig =
         calibratorConfig.motionController->getConfig();
     motionControllerConfig.focConfig.phaseResistance =
         calibratorResult.estimatedMotorResistance;
@@ -337,7 +336,7 @@ static bool waitForMotorReady()
         elapsed < calibratorMotorReadyTimeoutMs;
         elapsed++)
     {
-        const Motor::CalibratorFeedbackSnapshot feedback =
+        const CalibratorFeedbackSnapshot feedback =
             calibratorConfig.feedback->getCalibratorFeedbackSnapshot();
         if(feedback.motorReady)
         {
@@ -356,38 +355,36 @@ static bool publishControl()
        calibratorConfig.feedback == nullptr)
         return false;
 
-    if(!calibratorConfig.feedback
-            ->getCalibratorFeedbackSnapshot()
-            .motorReady)
-        return false;
-
     for(uint32_t elapsed = 0;
-        elapsed < calibratorControlAckTimeoutMs &&
-        calibratorConfig.control->pending;
+        elapsed < calibratorControlAckTimeoutMs;
         elapsed++)
     {
         if(!calibratorConfig.feedback
                 ->getCalibratorFeedbackSnapshot()
                 .motorReady)
             return false;
+
+        if(calibratorConfig.control->trySubmit(calibratorMotionControllerInput))
+            return true;
+
         HAL::PlatformDelay::milliseconds(1);
     }
-    if(calibratorConfig.control->pending)
+
+    if(!calibratorConfig.feedback
+            ->getCalibratorFeedbackSnapshot()
+            .motorReady)
         return false;
 
-    calibratorConfig.control->motionControllerInput =
-        calibratorMotionControllerInput;
-    calibratorConfig.control->pending = true;
-    return true;
+    return calibratorConfig.control->trySubmit(calibratorMotionControllerInput);
 }
 
 static bool enterCurrentTorqueClosedLoop()
 {
     calibratorMotionControllerInput = {};
     calibratorMotionControllerInput.motionControlMode =
-        MotionController::MotionControlMode::TorqueControl;
+        MotionControlMode::TorqueControl;
     calibratorMotionControllerInput.torqueControlMode =
-        MotionController::TorqueControlMode::CurrentTorqueControl;
+        TorqueControlMode::CurrentTorqueControl;
     calibratorMotionControllerInput.targetId = 0.0f;
     calibratorMotionControllerInput.targetIq = 0.0f;
 
@@ -401,7 +398,7 @@ static bool waitForNextFeedback()
     if(calibratorConfig.feedback == nullptr)
         return false;
 
-    Motor::CalibratorFeedbackSnapshot feedback;
+    CalibratorFeedbackSnapshot feedback;
     uint32_t elapsed = 0;
     for(; elapsed < calibratorFeedbackTimeoutMs; elapsed++)
     {
@@ -492,7 +489,7 @@ static bool moveOpenLoopTo(int32_t angle, float voltage, uint16_t durationMs)
     const float startVoltage = calibratorStatus.currentVoltage;
 
     calibratorMotionControllerInput.motionControlMode =
-        MotionController::MotionControlMode::OpenLoopVoltageControl;
+        MotionControlMode::OpenLoopVoltageControl;
     calibratorMotionControllerInput.targetUq = 0.0f;
     calibratorMotionControllerInput.targetUd = voltage;
 
@@ -869,7 +866,7 @@ static CalibratorFailureReason validateCalibrationPrerequisites()
 
 #if ENABLE_SINCOS_ENCODER_CALIBRATION
 static bool applyRoughSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& calibration =
         calibratorStatus.sinCosEncoder;
@@ -888,7 +885,7 @@ static bool applyRoughSinCosEncoderCalibration(
     calibration.roughAGain = 1.0f / calibration.roughAAmplitude;
     calibration.roughBGain = 1.0f / calibration.roughBAmplitude;
 
-    Sensor::SinCosEncoder::SinCosEncoderCalibrationData calibrationData = {
+    Sensor::SinCosEncoderCalibrationData calibrationData = {
         .rawAOffset = calibration.roughAOffset,
         .rawBOffset = calibration.roughBOffset,
         .inverseGain = {
@@ -903,7 +900,7 @@ static bool applyRoughSinCosEncoderCalibration(
 }
 
 static bool runSinCosEncoderRoughCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& calibration =
         calibratorStatus.sinCosEncoder;
@@ -921,7 +918,7 @@ static bool runSinCosEncoderRoughCalibration(
 }
 
 static void accumulateSinCosEncoderSample(
-    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    const Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& calibration =
         calibratorStatus.sinCosEncoder;
@@ -968,14 +965,14 @@ static bool runSinCosEncoderMotion(
     bool reverse,
     uint8_t rotorRevolutions,
     SinCosSamplingMode samplingMode,
-    const Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    const Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& calibration =
         calibratorStatus.sinCosEncoder;
 
     calibratorMotionControllerInput = {};
     calibratorMotionControllerInput.motionControlMode =
-        MotionController::MotionControlMode::SpeedToOpenLoopVoltageControl;
+        MotionControlMode::SpeedToOpenLoopVoltageControl;
     calibratorMotionControllerInput.targetUq = 0.0f;
     calibratorMotionControllerInput.targetUd =
         calibratorConfig.alignVoltage;
@@ -1113,7 +1110,7 @@ static bool runSinCosEncoderMotion(
 }
 
 static bool measureSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& calibration =
         calibratorStatus.sinCosEncoder;
@@ -1211,11 +1208,11 @@ static bool measureSinCosEncoderCalibration(
 }
 
 static bool applySinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    Sensor::SinCosEncoder* sinCosEncoder)
 {
     CalibratorSinCosEncoderStatus& status =
         calibratorStatus.sinCosEncoder;
-    const Sensor::SinCosEncoder::SinCosEncoderCalibrationData current =
+    const Sensor::SinCosEncoderCalibrationData current =
         sinCosEncoder->getConfig();
     const float determinant =
         current.inverseGain[0] * current.inverseGain[3] -
@@ -1233,7 +1230,7 @@ static bool applySinCosEncoderCalibration(
         return false;
     }
 
-    Sensor::SinCosEncoder::SinCosEncoderCalibrationData calibrationData = {
+    Sensor::SinCosEncoderCalibrationData calibrationData = {
         .rawAOffset =
             current.rawAOffset +
             (current.inverseGain[3] *
@@ -1287,7 +1284,7 @@ static bool applySinCosEncoderCalibration(
 }
 
 static bool runSinCosEncoderCalibration(
-    Sensor::SinCosEncoder::SinCosEncoder* sinCosEncoder)
+    Sensor::SinCosEncoder* sinCosEncoder)
 {
     if(sinCosEncoder == nullptr ||
        !measureSinCosEncoderCalibration(sinCosEncoder))
@@ -1447,7 +1444,7 @@ static bool runEncoderCompensationMotion(
 
     calibratorMotionControllerInput = {};
     calibratorMotionControllerInput.motionControlMode =
-        MotionController::MotionControlMode::SpeedToOpenLoopVoltageControl;
+        MotionControlMode::SpeedToOpenLoopVoltageControl;
     calibratorMotionControllerInput.targetUq = 0.0f;
     calibratorMotionControllerInput.targetUd =
         calibratorConfig.encoderOffsetCalibrationAlignVoltage;
