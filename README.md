@@ -11,7 +11,7 @@ Cross-platform C++20 Field Oriented Control (FOC) algorithm library for BLDC mot
 ## Key Features
 
 - **Cross-Platform & Multi-Motor Ready**  
-  Every motor axis is represented as an independent `Control::MotorController` instance bound to a platform-specific `HAL::MotorHardware` implementation. Multiple motors can run concurrently on one MCU without global state conflicts.
+  Every motor axis is represented as an independent `Control::Motor` instance bound to a platform-specific `HAL::MotorHardware` implementation. Multiple motors can run concurrently on one MCU without global state conflicts.
 - **Predictable Real-Time Execution**  
   The core control loop runs deterministically inside high-frequency interrupts with zero dynamic memory allocation (`malloc`/`new`), preventing heap fragmentation and timing jitter.
 - **Minimal Hardware Abstraction (`HAL/`)**  
@@ -31,7 +31,7 @@ Cross-platform C++20 Field Oriented Control (FOC) algorithm library for BLDC mot
 
 1. **Provide `FOCAlgorithmConfig.hpp`** in your application include path to select `HARDWARE_PLATFORM`, `TRIGONOMETRIC_BACKEND`, `USE_FAST_INV_SQRT`, and calibration feature flags.
 2. **Implement `HAL::MotorHardware`** for your board's gate driver and 3-phase PWM timer, and supply a delay backend in `HAL/PlatformDelay.hpp` if targeting a new MCU family.
-3. **Include `FOCAlgorithm.mk`** in your build system (requires `-std=gnu++20` / C++20) to pull in the portable core sources (`Control/`, `Sensor/`, `Utils/`), then feed ADC currents, bus voltage, and encoder angle from your control ISR into `MotorController::runLoopScheduler()`.
+3. **Include `FOCAlgorithm.mk`** in your build system (requires `-std=gnu++20` / C++20) to pull in the portable core sources (`Control/`, `Sensor/`, `Utils/`), then feed ADC currents, bus voltage, and encoder angle from your control ISR into `Motor::runLoopScheduler()`.
 
 ## License
 

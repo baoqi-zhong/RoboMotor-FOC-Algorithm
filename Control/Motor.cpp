@@ -16,21 +16,21 @@
 
 namespace Control
 {
-MotorController::MotorController(HAL::MotorHardware& hardware_)
+Motor::Motor(HAL::MotorHardware& hardware_)
     : hardware(hardware_),
       motionController(encoder, adc),
       feedbackSnapshot(encoder, adc, errorHandler, motionController)
 {
 }
 
-void MotorController::init(uint32_t highFrequencyHz_)
+bool Motor::init(uint32_t highFrequencyHz_)
 {
     assert(highFrequencyHz_ >= 8000U);
     assert(highFrequencyHz_ % 4000U == 0U);
 
     if(highFrequencyHz_ < 8000U || highFrequencyHz_ % 4000U != 0U)
     {
-        return;
+        return false;
     }
 
     highFrequencyLoopsPer4Khz = highFrequencyHz_ / 4000U;
@@ -38,20 +38,21 @@ void MotorController::init(uint32_t highFrequencyHz_)
 
     highFrequencyLoopPhase = 0U;
     triggerRecover = true;
+    return true;
 }
 
-void MotorController::disableMotor()
+void Motor::disableMotor()
 {
     hardware.disableGateDriver();
     state = MotorState::Stop;
 }
 
-bool MotorController::submitControlInput(const MotionControllerInput& input)
+bool Motor::submitControlInput(const MotionControllerInput& input)
 {
     return controlSnapshot.trySubmit(input);
 }
 
-void MotorController::run1KhzLoop()
+void Motor::run1KhzLoop()
 {
     if (delayCounter > 0)
     {
@@ -156,7 +157,7 @@ void MotorController::run1KhzLoop()
 
 }
 
-void MotorController::run4KhzLoop()
+void Motor::run4KhzLoop()
 {
     if(state != MotorState::Running)
         return;
@@ -164,7 +165,7 @@ void MotorController::run4KhzLoop()
     motionController.run4KhzLoop();
 }
 
-void MotorController::runHighFreqLoop()
+void Motor::runHighFreqLoop()
 {
     if (state == MotorState::Running)
     {
@@ -188,12 +189,12 @@ void MotorController::runHighFreqLoop()
     feedbackSnapshot.updateHighFrequency();
 }
 
-void MotorController::runLoopScheduler()
+void Motor::runLoopScheduler()
 {
     if(highFrequencyLoopsPer1Khz == 0U)
         return;
 
-    runHighFreqLoop();
+   runHighFreqLoop();
 
     /*
      * Run 1 kHz on the last high-frequency slot before the next 4 kHz slot,

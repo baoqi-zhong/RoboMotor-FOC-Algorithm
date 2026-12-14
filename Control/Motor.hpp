@@ -22,7 +22,7 @@
 
 namespace Control
 {
-class MotorController
+class Motor
 {
 public:
     enum class MotorState : uint8_t
@@ -34,9 +34,9 @@ public:
         Running,
     };
 
-    explicit MotorController(HAL::MotorHardware& hardware_);
+    explicit Motor(HAL::MotorHardware& hardware_);
 
-    void init(uint32_t highFrequencyHz_);
+    bool init(uint32_t highFrequencyHz_);
 
     void runLoopScheduler();
 
