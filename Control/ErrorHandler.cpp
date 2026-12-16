@@ -10,6 +10,7 @@
  * See the LICENSE file in the project root for full license text.
  */
 #include "ErrorHandler.hpp"
+#include "FOCAlgorithmConfig.hpp"
 #include "Math.hpp"
 
 namespace Control
@@ -67,6 +68,7 @@ bool ErrorHandler::checkError1KHz(const Sensor::AnalogValues& analogValues,
     }
     
     /* 三相电流和不为 0 */
+#if ENABLE_THREE_PHASE_CURRENT_SENSING
     if (currentSensorErrorDebouncer(
         FABS(analogValues.measuredISum) > errorHandlerConfig.overCurrentThreshold / 5.0f
     ))
@@ -74,6 +76,7 @@ bool ErrorHandler::checkError1KHz(const Sensor::AnalogValues& analogValues,
         anyErrorOccur = true;
         errorStatus.currentSensorError = 1;
     }
+#endif
 
     if(!motorHardware.isGateDriverReady())
     {

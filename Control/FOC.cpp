@@ -14,6 +14,8 @@
 
 #include <math.h>
 
+#include "FOCAlgorithmConfig.hpp"
+
 namespace Control
 {
 bool isConfigValid(const FOCConfig& config)
@@ -135,9 +137,18 @@ void FOC::currentForwardTransform()
     // measuredIalpha = measuredIA - 0.5f * measuredIB - 0.5f * measuredIphaseC;
     // measuredIbeta = SQRT3_OVER_2 * (measuredIB - measuredIphaseC);
     // 等幅值形式
+#if ENABLE_THREE_PHASE_CURRENT_SENSING
+    measuredIalpha =
+        focSensingInput.measuredIA
+        - 0.5f * focSensingInput.measuredIB
+        - 0.5f * focSensingInput.measuredIC;
+    measuredIbeta = SQRT3_OVER_2 *
+        (focSensingInput.measuredIB - focSensingInput.measuredIC);
+#else
     measuredIalpha = focSensingInput.measuredIA;
     measuredIbeta = ONE_OVER_SQRT3 *
         (focSensingInput.measuredIA + 2.0f * focSensingInput.measuredIB);
+#endif
 
     // Park 变换
     // measuredId = measuredIalpha * cosf(realAngle) + measuredIbeta * sinf(realAngle);

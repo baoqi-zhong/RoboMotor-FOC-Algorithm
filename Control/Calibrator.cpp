@@ -49,6 +49,8 @@ constexpr uint16_t calibratorCurrentCalibrationTransitionTicks = 200;
 constexpr uint16_t calibratorCurrentCalibrationSettleTicks = 100;
 constexpr uint16_t calibratorCurrentCalibrationSampleTicks = 200;
 constexpr int32_t calibratorCurrentCalibrationAngleStep = (65536 + 3) / 6;
+constexpr uint8_t calibratorCurrentSensedPhaseCount =
+    ENABLE_THREE_PHASE_CURRENT_SENSING ? 3U : 2U;
 #endif
 constexpr uint32_t calibratorMotorReadyTimeoutMs = 5000;
 constexpr uint32_t calibratorControlAckTimeoutMs = 20;
@@ -628,14 +630,20 @@ static bool runPhaseCurrentCalibration(int32_t startAngleQ16)
            calibratorCurrentCalibrationTransitionTicks))
         return false;
 
-    /* Use AH/BH/CH to validate the phase-to-ADC mapping and current direction. */
+    /*
+     * Validate each independently measured phase-to-ADC mapping and current
+     * direction. With A/B sensing only, C is reconstructed by KCL and must not
+     * be validated as a separate ADC channel.
+     */
     constexpr uint8_t phaseUpperStates[3] = {
         calibratorCurrentCalibrationStateAH,
         calibratorCurrentCalibrationStateBH,
         calibratorCurrentCalibrationStateCH,
     };
     constexpr float minimumDominantCurrent = 1e-4f;
-    for(uint8_t phase = 0; phase < 3; phase++)
+    for(uint8_t phase = 0;
+        phase < calibratorCurrentSensedPhaseCount;
+        phase++)
     {
         const uint8_t stateIndex = phaseUpperStates[phase];
         const float phaseCurrents[3] = {
@@ -646,7 +654,9 @@ static bool runPhaseCurrentCalibration(int32_t startAngleQ16)
 
         float maxAbsoluteCurrent = FABS(phaseCurrents[0]);
         calibration.phaseAdcIndex[phase] = 0;
-        for(uint8_t adcIndex = 1; adcIndex < 3; adcIndex++)
+        for(uint8_t adcIndex = 1;
+            adcIndex < calibratorCurrentSensedPhaseCount;
+            adcIndex++)
         {
             const float current = FABS(phaseCurrents[adcIndex]);
             if(current > maxAbsoluteCurrent)
