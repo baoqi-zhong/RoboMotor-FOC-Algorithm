@@ -124,7 +124,7 @@ FOCOutput& FOC::generateSVPWM(float Dalpha, float Dbeta)
         Y =   ALPHA_PLUS_BETA_MUL_1_OVER_SQRT3;
         focOutput.dutyA = (1 + X + Y) / 2;
         focOutput.dutyB = (1 - X - Y) / 2;
-        focOutput.dutyC = (1 - X + Y) / 2;
+        focOutput.dutyC = (1 + X - Y) / 2;
         break;
     }
 
