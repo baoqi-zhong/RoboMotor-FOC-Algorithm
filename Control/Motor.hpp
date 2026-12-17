@@ -32,6 +32,7 @@ public:
         GateDriverIniting,
         ChargingBootCap,
         Running,
+        Disabled,
     };
 
     explicit Motor(HAL::MotorHardware& hardware_);

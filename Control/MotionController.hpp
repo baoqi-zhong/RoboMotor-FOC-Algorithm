@@ -54,6 +54,8 @@ struct MotionControllerConfig
 
 struct MotionControllerInput
 {
+    bool enable = true;
+
     MotionControlMode motionControlMode = MotionControlMode::TorqueControl;
     TorqueControlMode torqueControlMode = TorqueControlMode::CurrentTorqueControl;
 

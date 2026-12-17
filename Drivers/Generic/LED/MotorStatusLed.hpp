@@ -29,6 +29,7 @@ enum class MotorLedStatus : uint8_t
     FaultOrStopped = 0, // Stop / ADCCalibrating (or persistent active error)
     Starting,           // GateDriverIniting / ChargingBootCap
     Running,            // Running
+    Disabled,           // User-requested Disabled (LED off)
 };
 
 /**
@@ -73,6 +74,11 @@ public:
 
     static constexpr MotorLedStatus mapState(Control::Motor::MotorState state, uint8_t errorStatus = 0U)
     {
+        if (state == Control::Motor::MotorState::Disabled)
+        {
+            return MotorLedStatus::Disabled;
+        }
+
         if (errorStatus != 0U)
         {
             return MotorLedStatus::FaultOrStopped;
@@ -143,6 +149,13 @@ public:
                 output.redOn = true;
                 output.greenOn = true;
                 output.rgb = {intensity, intensity, 0U}; // Solid yellow
+                break;
+
+            case MotorLedStatus::Disabled:
+                output.monoOn = false;
+                output.redOn = false;
+                output.greenOn = false;
+                output.rgb = {0U, 0U, 0U}; // Off
                 break;
 
             case MotorLedStatus::FaultOrStopped:

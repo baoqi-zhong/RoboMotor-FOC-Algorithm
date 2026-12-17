@@ -54,6 +54,29 @@ bool Motor::submitControlInput(const MotionControllerInput& input)
 
 void Motor::run1KhzLoop()
 {
+    MotionControllerInput pendingInput;
+    if(controlSnapshot.consume(pendingInput))
+    {
+        motionController.switchMotionControlMode(
+            pendingInput.motionControlMode,
+            pendingInput.torqueControlMode);
+        motionController.getInput() = pendingInput;
+    }
+
+    if(!motionController.getInput().enable)
+    {
+        if(state == MotorState::ADCCalibrating)
+        {
+            hardware.exitCurrentCalibrationMode();
+        }
+        hardware.disableGateDriver();
+        delayCounter = 0;
+        timeoutCounter = -1;
+        triggerRecover = false;
+        state = MotorState::Disabled;
+        return;
+    }
+
     if (delayCounter > 0)
     {
         delayCounter -= 1;
@@ -63,15 +86,6 @@ void Motor::run1KhzLoop()
     if (timeoutCounter > 0)
     {
         timeoutCounter -= 1;
-    }
-
-    MotionControllerInput pendingInput;
-    if(controlSnapshot.consume(pendingInput))
-    {
-        motionController.switchMotionControlMode(
-            pendingInput.motionControlMode,
-            pendingInput.torqueControlMode);
-        motionController.getInput() = pendingInput;
     }
 
     /* Running 状态下保证最低延迟和最常见情况 */
@@ -85,6 +99,15 @@ void Motor::run1KhzLoop()
         {
             motionController.run1KhzLoop();
         }
+    }
+
+    else if (state == MotorState::Disabled)
+    {
+        hardware.disableGateDriver();
+        timeoutCounter = -1;
+        triggerRecover = true;
+        /* 能跑到这里, 说明之前处于 Disabled 状态, 但是最新的控制命令已经 enable 了 */
+        state = MotorState::Stop;
     }
 
     else if (state == MotorState::Stop)
