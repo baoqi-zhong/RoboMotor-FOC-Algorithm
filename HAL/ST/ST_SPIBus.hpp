@@ -17,8 +17,8 @@
 #include <stdint.h>
 #include "main.h"
 #include "spi.h"
-#include "GPIO.hpp"
-#include "ST/ST_GPIO.hpp"
+#include "GPIOPin.hpp"
+#include "ST/ST_GPIOPin.hpp"
 
 namespace HAL
 {
@@ -28,23 +28,23 @@ namespace HAL
 struct ST_SPIHandle
 {
     SPI_HandleTypeDef* hspi = nullptr;
-    ST_GPIO::Handle chipSelect;
+    ST_GPIOPin::Handle chipSelect;
 };
 
 class ST_SPIBus
 {
 public:
     using Handle = ST_SPIHandle;
-    using GPIO = HAL::GPIO<HAL::ST_GPIO>;
+    using GPIOPin = HAL::GPIOPin<HAL::ST_GPIOPin>;
 
     static bool select(const Handle& handle)
     {
-        return handle.hspi != nullptr && GPIO::write(handle.chipSelect, false);
+        return handle.hspi != nullptr && GPIOPin::write(handle.chipSelect, false);
     }
 
     static void deselect(const Handle& handle)
     {
-        GPIO::write(handle.chipSelect, true);
+        GPIOPin::write(handle.chipSelect, true);
     }
 
     static bool transferNoCs(const Handle& handle, const uint8_t* txBuffer, uint32_t txLength, uint8_t* rxBuffer, uint32_t rxLength, uint32_t timeout)

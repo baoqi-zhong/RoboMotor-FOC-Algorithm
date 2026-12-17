@@ -97,6 +97,7 @@ struct TelemetryFeedbackSnapshot
      */
     uint16_t Q16_encoder            = 0;
     float RAD_shaftAngularVelocity  = 0.0f;
+    uint8_t state                   = 0;
     uint8_t errorStatus             = 0;
 };
 

@@ -21,14 +21,14 @@
 namespace Drivers
 {
 
-template <typename I2CBus, typename GPIO>
+template <typename I2CBus, typename GPIOPin>
 class STDRIVE101
 {
 public:
     struct Pins
     {
-        typename GPIO::Handle enable;
-        typename GPIO::Handle fault;
+        typename GPIOPin::Handle enable;
+        typename GPIOPin::Handle fault;
     };
 
     static constexpr uint16_t DEVICE_ADDRESS = 0x47;
@@ -47,13 +47,13 @@ public:
 
     bool setEnabled(bool enabled) const
     {
-        return GPIO::write(pins.enable, enabled);
+        return GPIOPin::write(pins.enable, enabled);
     }
 
     bool isFaultActive(bool& active) const
     {
         bool level = false;
-        if (!GPIO::read(pins.fault, level))
+        if (!GPIOPin::read(pins.fault, level))
         {
             return false;
         }

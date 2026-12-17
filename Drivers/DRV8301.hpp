@@ -204,12 +204,12 @@ struct DRV8301FaultStatus
  * Configure the SPI peripheral for 16-bit frames, MSB first, mode 1
  * (CPOL = 0, CPHA = 1), and SCLK no faster than 10 MHz.
  */
-template <typename SPIBus, typename GPIO, typename Delay>
+template <typename SPIBus, typename GPIOPin, typename Delay>
 class DRV8301
 {
 public:
     using SPIHandle = typename SPIBus::Handle;
-    using GPIOHandle = typename GPIO::Handle;
+    using GPIOHandle = typename GPIOPin::Handle;
 
     struct Pins
     {
@@ -252,7 +252,7 @@ public:
     bool reset()
     {
         enabled = false;
-        if (!GPIO::write(pins.enableGate, false))
+        if (!GPIOPin::write(pins.enableGate, false))
         {
             return false;
         }
@@ -260,7 +260,7 @@ public:
         // A low pulse longer than 20 us guarantees a full EN_GATE reset.
         Delay::milliseconds(1);
 
-        if (!GPIO::write(pins.enableGate, true))
+        if (!GPIOPin::write(pins.enableGate, true))
         {
             return false;
         }
@@ -278,7 +278,7 @@ public:
             return true;
         }
 
-        if (!GPIO::write(pins.enableGate, true))
+        if (!GPIOPin::write(pins.enableGate, true))
         {
             return false;
         }
@@ -293,7 +293,7 @@ public:
     bool disable()
     {
         enabled = false;
-        return GPIO::write(pins.enableGate, false);
+        return GPIOPin::write(pins.enableGate, false);
     }
 
     bool isEnabled() const
@@ -304,7 +304,7 @@ public:
     bool isReady(bool& ready) const
     {
         bool nFaultHigh = false;
-        if (!GPIO::read(pins.nFault, nFaultHigh))
+        if (!GPIOPin::read(pins.nFault, nFaultHigh))
         {
             return false;
         }
@@ -315,7 +315,7 @@ public:
     bool readFaultPin(bool& active) const
     {
         bool high = false;
-        if (!GPIO::read(pins.nFault, high))
+        if (!GPIOPin::read(pins.nFault, high))
         {
             return false;
         }
@@ -326,7 +326,7 @@ public:
     bool readWarningPin(bool& active) const
     {
         bool high = false;
-        if (!GPIO::read(pins.nOctw, high))
+        if (!GPIOPin::read(pins.nOctw, high))
         {
             return false;
         }
@@ -336,7 +336,7 @@ public:
 
     bool setDcCalibrationPin(bool active)
     {
-        return GPIO::write(pins.dcCal, active);
+        return GPIOPin::write(pins.dcCal, active);
     }
 
     bool readRegister(DRV8301Register address, uint16_t& value) const

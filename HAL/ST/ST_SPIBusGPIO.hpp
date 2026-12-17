@@ -18,8 +18,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "GPIO.hpp"
-#include "ST/ST_GPIO.hpp"
+#include "GPIOPin.hpp"
+#include "ST/ST_GPIOPin.hpp"
 
 namespace HAL
 {
@@ -55,10 +55,10 @@ struct ST_SPIBusGPIOConfig
  */
 struct ST_SPIBusGPIOHandle
 {
-    ST_GPIO::Handle chipSelect{};
-    ST_GPIO::Handle sck{};
-    ST_GPIO::Handle mosi{};
-    ST_GPIO::Handle miso{};
+    ST_GPIOPin::Handle chipSelect{};
+    ST_GPIOPin::Handle sck{};
+    ST_GPIOPin::Handle mosi{};
+    ST_GPIOPin::Handle miso{};
     ST_SPIBusGPIOConfig config;
 };
 
@@ -75,8 +75,8 @@ public:
         }
 
         // Start every transaction from the configured idle clock level.
-        if (!GPIO::write(handle.sck, handle.config.cpol) ||
-            !GPIO::write(handle.chipSelect, false))
+        if (!GPIOPin::write(handle.sck, handle.config.cpol) ||
+            !GPIOPin::write(handle.chipSelect, false))
         {
             return false;
         }
@@ -86,7 +86,7 @@ public:
 
     static void deselect(const Handle& handle)
     {
-        GPIO::write(handle.chipSelect, true);
+        GPIOPin::write(handle.chipSelect, true);
     }
 
     /**
@@ -193,9 +193,9 @@ public:
     }
 
 private:
-    using GPIO = HAL::GPIO<HAL::ST_GPIO>;
+    using GPIOPin = HAL::GPIOPin<HAL::ST_GPIOPin>;
 
-    static bool isPinConfigured(const ST_GPIO::Handle& pin)
+    static bool isPinConfigured(const ST_GPIOPin::Handle& pin)
     {
         return pin.port != nullptr && pin.pin != 0;
     }
@@ -250,7 +250,7 @@ private:
     {
         uint16_t received = 0;
 
-        if (!GPIO::write(handle.sck, handle.config.cpol))
+        if (!GPIOPin::write(handle.sck, handle.config.cpol))
         {
             return false;
         }
@@ -293,15 +293,15 @@ private:
             {
                 return false;
             }
-            if (!GPIO::write(handle.sck, activeLevel))
+            if (!GPIOPin::write(handle.sck, activeLevel))
             {
                 return false;
             }
-            if (receive && !GPIO::read(handle.miso, rxBit))
+            if (receive && !GPIOPin::read(handle.miso, rxBit))
             {
                 return false;
             }
-            if (!GPIO::write(handle.sck, idleLevel))
+            if (!GPIOPin::write(handle.sck, idleLevel))
             {
                 return false;
             }
@@ -309,7 +309,7 @@ private:
         }
 
         // CPHA=1: change MOSI on the leading edge, sample MISO on the trailing edge.
-        if (!GPIO::write(handle.sck, activeLevel))
+        if (!GPIOPin::write(handle.sck, activeLevel))
         {
             return false;
         }
@@ -317,11 +317,11 @@ private:
         {
             return false;
         }
-        if (!GPIO::write(handle.sck, idleLevel))
+        if (!GPIOPin::write(handle.sck, idleLevel))
         {
             return false;
         }
-        if (receive && !GPIO::read(handle.miso, rxBit))
+        if (receive && !GPIOPin::read(handle.miso, rxBit))
         {
             return false;
         }
@@ -332,7 +332,7 @@ private:
     {
         if (isPinConfigured(handle.mosi))
         {
-            return GPIO::write(handle.mosi, level);
+            return GPIOPin::write(handle.mosi, level);
         }
 
         // A receive-only transfer does not require a MOSI pin.

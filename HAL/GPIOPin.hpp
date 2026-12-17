@@ -1,6 +1,6 @@
 /**
- * @file GPIO.hpp
- * @brief Hardware abstraction layer for general-purpose I/O.
+ * @file GPIOPin.hpp
+ * @brief Hardware abstraction layer for general-purpose I/O pins.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -15,7 +15,7 @@ namespace HAL
 {
 
 template <typename Platform>
-class GPIO
+class GPIOPin
 {
 public:
     using Handle = typename Platform::Handle;

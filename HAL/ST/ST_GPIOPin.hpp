@@ -1,6 +1,6 @@
 /**
- * @file ST_GPIO.hpp
- * @brief STM32 GPIO hardware abstraction implementation.
+ * @file ST_GPIOPin.hpp
+ * @brief STM32 GPIO pin hardware abstraction implementation.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -21,16 +21,16 @@
 namespace HAL
 {
 
-struct ST_GPIOHandle
+struct ST_GPIOPinHandle
 {
     GPIO_TypeDef* port = nullptr;
     uint16_t pin = 0;
 };
 
-class ST_GPIO
+class ST_GPIOPin
 {
 public:
-    using Handle = ST_GPIOHandle;
+    using Handle = ST_GPIOPinHandle;
 
     static bool write(const Handle& handle, bool level)
     {

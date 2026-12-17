@@ -139,6 +139,7 @@ void MotorFeedbackSnapshot::update1Khz(
     calibratorFeedbackSnapshot.state = motorState;
 
     telemetryFeedbackSnapshot.sequence = nextSequence;
+    telemetryFeedbackSnapshot.state = motorState;
     telemetryFeedbackSnapshot.errorStatus = errorStatus;
 
     snapshotPublicationSequence.store(
