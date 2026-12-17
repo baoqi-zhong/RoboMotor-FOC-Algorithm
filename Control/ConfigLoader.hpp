@@ -20,7 +20,6 @@
 #include "FOC.hpp"
 #include "Motor.hpp"
 #include "ErrorHandler.hpp"
-#include "InterBoard.hpp"
 
 
 namespace Control

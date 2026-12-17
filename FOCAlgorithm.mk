@@ -11,7 +11,6 @@ C_INCLUDES += \
 -I$(FOCAlgorithmDir)/Control \
 -I$(FOCAlgorithmDir)/Control/Comm \
 -I$(FOCAlgorithmDir)/Control/PID \
--I$(FOCAlgorithmDir)/Control/Interboard \
 -I$(FOCAlgorithmDir)/Drivers \
 -I$(FOCAlgorithmDir)/HAL \
 -I$(FOCAlgorithmDir)/Utils \

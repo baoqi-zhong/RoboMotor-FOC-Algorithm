@@ -23,11 +23,10 @@ namespace Control::Comm
 {
 
 /**
- * @brief Unified protocol command IDs.
+ * @brief Unified single-motor protocol command IDs.
  *
- * - 0x0000 .. 0x000F (4-bit): Reserved for CAN-compatible short frames.
- *   On CAN, CAN ID carries motorId, Data[0] carries cmdId, and Data[1..7] carries up to 7B body.
- *   On USB CDC / UART, frame cmd_id carries cmdId, data[0] carries motorId, and data[1..] carries body.
+ * - 0x0000 .. 0x000F (4-bit): Reserved for CAN-compatible short frames (body <= 7 bytes).
+ *   On CAN, Data[0] carries cmdId and Data[1..7] carries the body.
  * - 0x0010 .. 0xFFFF:         Variable-length channels only (USB CDC / UART / etc.).
  *   Sending these on a CanShortFrame transport returns UnsupportedCmdId.
  */
@@ -66,7 +65,6 @@ constexpr uint8_t initTimeout      = 1U << 3U; // adcCalibrationTimeout | gateDr
 constexpr uint8_t gateDriver       = 1U << 4U;
 } // namespace CompactTelemetryErrorBits
 
-inline constexpr uint8_t kBroadcastMotorId = HAL::kCommBroadcastMotorId;
 inline constexpr uint16_t kCompactTelemetryBodySize = 7U;
 
 inline uint16_t readLeU16(const uint8_t* ptr)

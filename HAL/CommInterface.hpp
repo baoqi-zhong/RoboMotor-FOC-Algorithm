@@ -1,6 +1,6 @@
 /**
  * @file CommInterface.hpp
- * @brief Generic communication transport base classes for algorithm-layer IO.
+ * @brief Generic single-endpoint communication transport base classes for algorithm-layer IO.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -17,14 +17,12 @@
 namespace HAL
 {
 
-inline constexpr uint8_t kCommBroadcastMotorId = 0xFFU;
-
 /**
  * @brief Transport capability tier used to gate unsupported packet types/sizes.
  */
 enum class CommCapability : uint8_t
 {
-    CanShortFrame = 0, // CAN ID selects motorId (4-bit); payload[0]=cmdId (0x00..0x0F) + up to 7-byte body
+    CanShortFrame = 0, // CAN frame for one motor: payload[0]=cmdId (0x00..0x0F) + up to 7-byte body
     VariableLength,    // 16-bit cmdId + variable-length framed payload (UART / USB CDC / etc.)
 };
 
@@ -32,7 +30,6 @@ enum class CommError : uint8_t
 {
     Ok = 0,
     NotReady,
-    InvalidMotorId,
     UnsupportedCmdId,
     PayloadTooLarge,
     BufferFull,
@@ -41,15 +38,13 @@ enum class CommError : uint8_t
 };
 
 /**
- * @brief Non-owning view of one decoded packet delivered to the algorithm layer.
+ * @brief Non-owning view of one decoded packet delivered to a single motor controller.
  *
- * The payload pointer holds the pure command/feedback body (without transport-level
- * motorId or CAN cmdId byte) and remains valid until the next receivePacket() call
- * on the same CommInterface instance.
+ * The payload pointer remains valid until the next receivePacket() call on the
+ * same CommInterface instance.
  */
 struct CommPacketView
 {
-    uint8_t motorId = 0U;
     uint16_t cmdId = 0U;
     uint8_t sequence = 0U;
     const uint8_t* payload = nullptr;
@@ -80,20 +75,17 @@ public:
 };
 
 /**
- * @brief Generic packet-oriented IO handle consumed by the FOC algorithm layer.
+ * @brief Generic packet-oriented IO handle bound to one motor in the algorithm layer.
  *
- * Concrete user/platform bindings (CAN, UART, USB CDC, etc.) implement either
- * CanShortFrame or VariableLength capability. sendPacket() validates motorId,
- * cmdId, and payloadLength against the transport capability before dispatching.
+ * The algorithm layer is agnostic to multi-motor bus topologies; multi-motor
+ * routing/demuxing (if needed) is handled in the user layer behind this interface.
  */
 class CommInterface
 {
 public:
-    static constexpr uint8_t kCanMaxMotorId = 0x0EU;       // 0..14 (0x0F reserved for broadcast)
-    static constexpr uint8_t kCanBroadcastOffset = 0x0FU;
-    static constexpr uint16_t kCanMaxCmdId = 0x000FU;      // 4-bit CAN-compatible cmdId
-    static constexpr uint16_t kCanMaxFrameSize = 8U;       // 1B cmdId + up to 7B body
-    static constexpr uint16_t kCanMaxPayloadSize = 7U;     // Pure body length after 1B cmdId
+    static constexpr uint16_t kCanMaxCmdId = 0x000FU;  // 4-bit CAN-compatible cmdId
+    static constexpr uint16_t kCanMaxFrameSize = 8U;   // 1B cmdId + up to 7B body
+    static constexpr uint16_t kCanMaxPayloadSize = 7U; // Pure body length after 1B cmdId
 
     virtual ~CommInterface() = default;
 
@@ -107,14 +99,9 @@ public:
     virtual void poll() {}
 
     /**
-     * @brief Validate capability limits and transmit one packet for motorId.
-     * @param motorId Target/source motor ID (or kCommBroadcastMotorId for broadcast).
-     * @param cmdId Protocol command ID (0x0000..0x000F reserved for CAN-compatible commands).
-     * @param payload Pure command/feedback body bytes.
-     * @param payloadLength Length of payload in bytes.
+     * @brief Validate capability limits and transmit one packet.
      */
     CommError sendPacket(
-        uint8_t motorId,
         uint16_t cmdId,
         const uint8_t* payload,
         uint16_t payloadLength)
@@ -129,10 +116,6 @@ public:
         }
         if (getCapability() == CommCapability::CanShortFrame)
         {
-            if (motorId > kCanMaxMotorId && motorId != kCommBroadcastMotorId)
-            {
-                return CommError::InvalidMotorId;
-            }
             if (cmdId > kCanMaxCmdId)
             {
                 return CommError::UnsupportedCmdId;
@@ -147,7 +130,7 @@ public:
             return CommError::PayloadTooLarge;
         }
 
-        return sendPacketImpl(motorId, cmdId, payload, payloadLength);
+        return sendPacketImpl(cmdId, payload, payloadLength);
     }
 
     /**
@@ -158,7 +141,6 @@ public:
 
 protected:
     virtual CommError sendPacketImpl(
-        uint8_t motorId,
         uint16_t cmdId,
         const uint8_t* payload,
         uint16_t payloadLength) = 0;

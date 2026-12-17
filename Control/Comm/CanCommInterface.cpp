@@ -1,6 +1,6 @@
 /**
  * @file CanCommInterface.cpp
- * @brief CAN short-frame CommInterface implementation.
+ * @brief Single-motor CAN short-frame CommInterface implementation.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -17,12 +17,14 @@ namespace Control::Comm
 {
 
 CanCommInterface::CanCommInterface(
-    uint32_t rxBaseId_,
-    uint32_t txBaseId_,
+    uint32_t rxCanId_,
+    uint32_t txCanId_,
     TransmitFn transmitFn_,
-    void* transmitContext_)
-    : rxBaseId(rxBaseId_),
-      txBaseId(txBaseId_),
+    void* transmitContext_,
+    uint32_t broadcastRxCanId_)
+    : rxCanId(rxCanId_),
+      txCanId(txCanId_),
+      broadcastRxCanId(broadcastRxCanId_),
       transmitFn(transmitFn_),
       transmitContext(transmitContext_)
 {
@@ -30,7 +32,10 @@ CanCommInterface::CanCommInterface(
 
 bool CanCommInterface::pushRxCanFrame(uint32_t canId, const uint8_t* data, uint8_t length)
 {
-    if (canId < rxBaseId || canId > (rxBaseId + kCanBroadcastOffset))
+    const bool idMatches =
+        (canId == rxCanId) ||
+        (broadcastRxCanId != kNoBroadcastCanId && canId == broadcastRxCanId);
+    if (!idMatches)
     {
         return false;
     }
@@ -53,13 +58,9 @@ bool CanCommInterface::pushRxCanFrame(uint32_t canId, const uint8_t* data, uint8
         return false;
     }
 
-    const uint8_t motorOffset = static_cast<uint8_t>(canId - rxBaseId);
     const uint8_t bodyLength = static_cast<uint8_t>(length - 1U);
 
     ShortFrame& slot = rxQueue[writeIdx];
-    slot.motorId = (motorOffset == kCanBroadcastOffset)
-                       ? HAL::kCommBroadcastMotorId
-                       : motorOffset;
     slot.cmdId = cmdId;
     slot.bodyLength = bodyLength;
     if (bodyLength > 0U)
@@ -84,7 +85,6 @@ HAL::CommError CanCommInterface::receivePacket(HAL::CommPacketView& outPacket)
     rxStagingFrame = rxQueue[readIdx];
     rxReadIndex.store((readIdx + 1U) & kRxQueueMask, std::memory_order_release);
 
-    outPacket.motorId = rxStagingFrame.motorId;
     outPacket.cmdId = rxStagingFrame.cmdId;
     outPacket.sequence = rxSequence;
     outPacket.payload = (rxStagingFrame.bodyLength > 0U) ? rxStagingFrame.body : nullptr;
@@ -94,7 +94,6 @@ HAL::CommError CanCommInterface::receivePacket(HAL::CommPacketView& outPacket)
 }
 
 HAL::CommError CanCommInterface::sendPacketImpl(
-    uint8_t motorId,
     uint16_t cmdId,
     const uint8_t* payload,
     uint16_t payloadLength)
@@ -111,13 +110,8 @@ HAL::CommError CanCommInterface::sendPacketImpl(
         memcpy(&txData[1], payload, payloadLength);
     }
 
-    const uint8_t motorOffset = (motorId == HAL::kCommBroadcastMotorId)
-                                    ? kCanBroadcastOffset
-                                    : motorId;
-    const uint32_t canId = txBaseId + static_cast<uint32_t>(motorOffset);
     const uint8_t dlc = static_cast<uint8_t>(1U + payloadLength);
-
-    if (!transmitFn(transmitContext, canId, txData, dlc))
+    if (!transmitFn(transmitContext, txCanId, txData, dlc))
     {
         return HAL::CommError::TransmitFailed;
     }

@@ -6,12 +6,11 @@
  *
  * Frame layout:
  *   [0]        : SOF = 0xA5
- *   [1..2]     : data_length (uint16_t, little-endian; N = 1 + body_length)
+ *   [1..2]     : data_length (uint16_t, little-endian)
  *   [3]        : seq         (uint8_t)
  *   [4]        : crc8        (CRC8 over bytes [0..3])
  *   [5..6]     : cmd_id      (uint16_t, little-endian; 0x0000..0x000F reserved for CAN)
- *   [7]        : motor_id    (uint8_t; 0..14 or 0xFF broadcast; omitted when N = 0)
- *   [8..6+N]   : body        (N - 1 bytes of command/feedback body)
+ *   [7..6+N]   : data        (N = data_length bytes)
  *   [7+N..8+N] : crc16       (uint16_t, little-endian, CRC16 over bytes [0..6+N])
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -54,17 +53,14 @@ public:
     static constexpr size_t kFrameHeaderBodySize = 4U;   // SOF(1) + len(2) + seq(1)
     static constexpr size_t kFrameHeaderSize = 5U;       // header body(4) + crc8(1)
     static constexpr size_t kFrameCmdIdSize = 2U;        // cmd_id(2)
-    static constexpr size_t kFrameMotorIdSize = 1U;      // motor_id(1) inside data[0]
     static constexpr size_t kFrameTailCrcSize = 2U;      // crc16(2)
     static constexpr size_t kFrameOverheadSize =
         kFrameHeaderSize + kFrameCmdIdSize + kFrameTailCrcSize; // 9 bytes
 
     static constexpr size_t kRxRingBufferSize = 1024U;   // Power of 2 for fast wrap
     static constexpr size_t kMaxFrameSize = 512U;        // Contiguous assembly / TX buffer
-    static constexpr uint16_t kMaxDataFieldSize =
-        static_cast<uint16_t>(kMaxFrameSize - kFrameOverheadSize); // 503 bytes (motor_id + body)
     static constexpr uint16_t kMaxPayloadSize =
-        static_cast<uint16_t>(kMaxDataFieldSize - kFrameMotorIdSize); // 502 bytes pure body
+        static_cast<uint16_t>(kMaxFrameSize - kFrameOverheadSize); // 503 bytes
 
     static_assert((kRxRingBufferSize & (kRxRingBufferSize - 1U)) == 0U,
                   "kRxRingBufferSize must be a power of 2.");
@@ -114,7 +110,6 @@ public:
 
 protected:
     HAL::CommError sendPacketImpl(
-        uint8_t motorId,
         uint16_t cmdId,
         const uint8_t* payload,
         uint16_t payloadLength) override;

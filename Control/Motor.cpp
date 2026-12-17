@@ -23,7 +23,7 @@ Motor::Motor(HAL::MotorHardware& hardware_)
 {
 }
 
-bool Motor::init(uint32_t highFrequencyHz_)
+bool Motor::init(uint32_t highFrequencyHz_, uint32_t controlInputTimeoutMs_)
 {
     assert(highFrequencyHz_ >= 8000U);
     assert(highFrequencyHz_ % 4000U == 0U);
@@ -35,9 +35,34 @@ bool Motor::init(uint32_t highFrequencyHz_)
 
     highFrequencyLoopsPer4Khz = highFrequencyHz_ / 4000U;
     highFrequencyLoopsPer1Khz = highFrequencyHz_ / 1000U;
-
     highFrequencyLoopPhase = 0U;
-    triggerRecover = true;
+
+    controlInputTimeoutMs.store(controlInputTimeoutMs_, std::memory_order_relaxed);
+    controlInputKeepAlive.store(false, std::memory_order_relaxed);
+
+    if(controlInputTimeoutMs_ > 0U)
+    {
+        /* Boot disconnected in Disabled so the motor does not energize before first comm input. */
+        controlInputElapsedMs.store(controlInputTimeoutMs_, std::memory_order_relaxed);
+        motionController.getInput().enable = false;
+        hardware.disableGateDriver();
+        delayCounter = 0U;
+        timeoutCounter = -1;
+        triggerRecover = false;
+        state = MotorState::Disabled;
+    }
+    else
+    {
+        /* Direct user-code control mode: no comm timeout, start up immediately. */
+        controlInputElapsedMs.store(0U, std::memory_order_relaxed);
+        motionController.getInput().enable = true;
+        delayCounter = 0U;
+        timeoutCounter = -1;
+        triggerRecover = true;
+        state = MotorState::Stop;
+    }
+
+    feedbackSnapshot.update1Khz(false, static_cast<uint8_t>(state));
     return true;
 }
 
@@ -52,8 +77,32 @@ bool Motor::submitControlInput(const MotionControllerInput& input)
     return controlSnapshot.trySubmit(input);
 }
 
+void Motor::setControlInputTimeoutMs(uint32_t timeoutMs)
+{
+    controlInputTimeoutMs.store(timeoutMs, std::memory_order_relaxed);
+    resetControlInputTimeout();
+}
+
+void Motor::resetControlInputTimeout()
+{
+    controlInputKeepAlive.store(true, std::memory_order_release);
+}
+
+bool Motor::isControlInputTimedOut() const
+{
+    const uint32_t timeoutMs = controlInputTimeoutMs.load(std::memory_order_relaxed);
+    if(timeoutMs == 0U)
+    {
+        return false;
+    }
+    return controlInputElapsedMs.load(std::memory_order_relaxed) >= timeoutMs;
+}
+
 void Motor::run1KhzLoop()
 {
+    const uint32_t timeoutMs = controlInputTimeoutMs.load(std::memory_order_relaxed);
+    bool hasFreshInput = controlInputKeepAlive.exchange(false, std::memory_order_acq_rel);
+
     MotionControllerInput pendingInput;
     if(controlSnapshot.consume(pendingInput))
     {
@@ -61,6 +110,25 @@ void Motor::run1KhzLoop()
             pendingInput.motionControlMode,
             pendingInput.torqueControlMode);
         motionController.getInput() = pendingInput;
+        hasFreshInput = true;
+    }
+
+    if(timeoutMs == 0U || hasFreshInput)
+    {
+        controlInputElapsedMs.store(0U, std::memory_order_relaxed);
+    }
+    else
+    {
+        uint32_t elapsed = controlInputElapsedMs.load(std::memory_order_relaxed);
+        if(elapsed < timeoutMs)
+        {
+            ++elapsed;
+            controlInputElapsedMs.store(elapsed, std::memory_order_relaxed);
+        }
+        if(elapsed >= timeoutMs)
+        {
+            motionController.getInput().enable = false;
+        }
     }
 
     if(!motionController.getInput().enable)

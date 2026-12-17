@@ -1,6 +1,7 @@
 /**
  * @file CanCommInterface.hpp
- * @brief CAN short-frame CommInterface where CAN ID selects motorId and payload[0] carries cmdId.
+ * @brief Single-motor CAN short-frame CommInterface where CAN ID selects the motor
+ *        and payload[0] carries cmdId (0x00..0x0F).
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -21,29 +22,28 @@ namespace Control::Comm
 {
 
 /**
- * @brief CAN-capable short-frame transport implementing HAL::CommInterface.
+ * @brief CAN short-frame transport for one motor endpoint.
  *
  * Mapping:
- *   - RX CAN ID = rxBaseId + motorOffset (0x0..0xE -> motorId 0..14, 0xF -> broadcast 0xFF)
- *   - TX CAN ID = txBaseId + motorOffset (0x0..0xE -> motorId 0..14, 0xF -> broadcast 0xFF)
+ *   - RX CAN ID      = rxCanId (plus optional broadcastRxCanId)
+ *   - TX CAN ID      = txCanId
  *   - CAN Data[0]    = cmdId (0x00..0x0F)
  *   - CAN Data[1..7] = command/feedback body (0..7 bytes)
- *
- * Packets with cmdId > 0x0F or body length > 7 bytes are rejected automatically
- * by HAL::CommInterface::sendPacket() with UnsupportedCmdId / PayloadTooLarge.
  */
 class CanCommInterface final : public HAL::CommInterface
 {
 public:
     using TransmitFn = bool (*)(void* context, uint32_t canId, const uint8_t* data, uint8_t length);
 
+    static constexpr uint32_t kNoBroadcastCanId = 0xFFFFFFFFU;
     static constexpr size_t kRxQueueCapacity = 16U;
 
     CanCommInterface(
-        uint32_t rxBaseId_,
-        uint32_t txBaseId_,
+        uint32_t rxCanId_,
+        uint32_t txCanId_,
         TransmitFn transmitFn_,
-        void* transmitContext_ = nullptr);
+        void* transmitContext_ = nullptr,
+        uint32_t broadcastRxCanId_ = kNoBroadcastCanId);
 
     HAL::CommCapability getCapability() const override
     {
@@ -62,18 +62,19 @@ public:
 
     /**
      * @brief Push one received CAN frame from CAN RX ISR or polling driver (SPSC lock-free).
-     * @return true if the frame matched [rxBaseId, rxBaseId + 0x0F], had DLC >= 1,
-     *         carried a valid CAN cmdId (0x00..0x0F), and was enqueued.
+     * @return true if canId matched rxCanId (or broadcastRxCanId), DLC >= 1, cmdId <= 0x0F,
+     *         and the frame was enqueued.
      */
     bool pushRxCanFrame(uint32_t canId, const uint8_t* data, uint8_t length);
 
     HAL::CommError receivePacket(HAL::CommPacketView& outPacket) override;
 
+    uint32_t getRxCanId() const { return rxCanId; }
+    uint32_t getTxCanId() const { return txCanId; }
     uint32_t getRxOverflowCount() const { return rxOverflowCount; }
 
 protected:
     HAL::CommError sendPacketImpl(
-        uint8_t motorId,
         uint16_t cmdId,
         const uint8_t* payload,
         uint16_t payloadLength) override;
@@ -81,7 +82,6 @@ protected:
 private:
     struct ShortFrame
     {
-        uint8_t motorId = 0U;
         uint8_t cmdId = 0U;
         uint8_t bodyLength = 0U;
         uint8_t body[kCanMaxPayloadSize] = {};
@@ -91,8 +91,9 @@ private:
     static_assert((kRxQueueCapacity & (kRxQueueCapacity - 1U)) == 0U,
                   "kRxQueueCapacity must be a power of 2.");
 
-    uint32_t rxBaseId = 0U;
-    uint32_t txBaseId = 0U;
+    uint32_t rxCanId = 0U;
+    uint32_t txCanId = 0U;
+    uint32_t broadcastRxCanId = kNoBroadcastCanId;
     TransmitFn transmitFn = nullptr;
     void* transmitContext = nullptr;
 

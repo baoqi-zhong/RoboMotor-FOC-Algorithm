@@ -1,6 +1,6 @@
 /**
  * @file MotorComm.hpp
- * @brief Algorithm-layer dual-channel (short CAN + long stream) communication manager.
+ * @brief Single-motor dual-channel (short CAN + long stream) communication controller.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -21,48 +21,32 @@ namespace Control::Comm
 {
 
 /**
- * @brief Manages per-motor short-frame (CAN) and long-frame (USB CDC / UART)
- *        communication bindings, calibration-mode channel preemption, telemetry
- *        reporting, and 200 ms communication-loss auto-disable.
+ * @brief Communication endpoint bound to a single Control::Motor instance.
  *
- * Each motor can bind at most one CanShortFrame interface and at most one
- * VariableLength interface, both changeable at runtime. The long-frame interface
- * has higher priority: receiving CmdId::CalibrationMode(1) switches that motor
- * into calibration mode, muting CAN short-frame RX/TX until CalibrationMode(0).
+ * Supports binding at most one CanShortFrame interface (shortComm) and at most
+ * one VariableLength interface (longComm), both changeable at runtime. The long
+ * channel has higher priority and can switch this motor into calibration mode
+ * via CmdId::CalibrationMode, muting short-channel RX/TX until exited.
+ *
+ * Disconnect timeout tracking is handled globally inside Control::Motor.
+ * Switching interfaces or calibration mode resets the motor's timeout counter.
  */
 class MotorComm
 {
 public:
-    static constexpr uint8_t kMaxMotors = 8U;
-    static constexpr uint32_t kDefaultDisconnectTimeoutMs = 200U;
-
     using ExtendedPacketHandler = void (*)(void* context, const HAL::CommPacketView& packet);
 
-    explicit MotorComm(uint32_t disconnectTimeoutMs_ = kDefaultDisconnectTimeoutMs);
+    explicit MotorComm(Motor& motor_);
 
     /**
-     * @brief Register a motor and optionally bind its initial short/long comm interfaces.
+     * @brief Bind or rebind the CanShortFrame interface at runtime (nullptr unbinds).
      */
-    bool registerMotor(
-        uint8_t motorId,
-        Motor& motor,
-        HAL::CommInterface* shortComm = nullptr,
-        HAL::CommInterface* longComm = nullptr);
+    bool registerShortComm(HAL::CommInterface* shortComm_);
 
     /**
-     * @brief Bind or rebind a CanShortFrame interface to a motor at runtime (nullptr unbinds).
+     * @brief Bind or rebind the VariableLength interface at runtime (nullptr unbinds).
      */
-    bool registerShortComm(uint8_t motorId, HAL::CommInterface* shortComm);
-
-    /**
-     * @brief Bind or rebind a VariableLength interface to a motor at runtime (nullptr unbinds).
-     */
-    bool registerLongComm(uint8_t motorId, HAL::CommInterface* longComm);
-
-    void setDisconnectTimeoutMs(uint32_t timeoutMs)
-    {
-        disconnectTimeoutMs = timeoutMs;
-    }
+    bool registerLongComm(HAL::CommInterface* longComm_);
 
     void setExtendedPacketHandler(ExtendedPacketHandler handler, void* context = nullptr)
     {
@@ -71,55 +55,35 @@ public:
     }
 
     /**
-     * @brief Poll all registered long/short transports, dispatch packets with
-     *        long-channel calibration priority, and enforce 200 ms disconnect timeout.
-     * @param dtMs Elapsed time since the previous update call (e.g. 1 ms).
+     * @brief Poll bound long/short interfaces and dispatch packets to the motor.
      */
-    void update(uint32_t dtMs);
+    void update();
 
     /**
-     * @brief Send compact 8-byte telemetry on the motor's active channel
-     *        (longComm in calibration mode or when shortComm is unbound; otherwise shortComm).
+     * @brief Send compact 7-byte telemetry body on the currently active channel.
      */
-    HAL::CommError sendTelemetryFeedback(uint8_t motorId);
+    HAL::CommError sendTelemetryFeedback();
 
-    /**
-     * @brief Send compact telemetry for all registered motors that are currently connected.
-     */
-    void sendConnectedTelemetryFeedback();
+    bool isConnected() const;
+    bool isInCalibrationMode() const { return calibrationMode; }
 
-    bool isMotorConnected(uint8_t motorId) const;
-    bool isInCalibrationMode(uint8_t motorId) const;
-    uint32_t getMotorDisconnectElapsedMs(uint8_t motorId) const;
-
-    HAL::CommInterface* getShortComm(uint8_t motorId) const;
-    HAL::CommInterface* getLongComm(uint8_t motorId) const;
-    HAL::CommInterface* getActiveComm(uint8_t motorId) const;
+    HAL::CommInterface* getShortComm() const { return shortComm; }
+    HAL::CommInterface* getLongComm() const { return longComm; }
+    HAL::CommInterface* getActiveComm() const;
 
 private:
-    struct MotorSlot
-    {
-        Motor* motor = nullptr;
-        HAL::CommInterface* shortComm = nullptr;
-        HAL::CommInterface* longComm = nullptr;
-        uint32_t msSinceLastRx = 0U;
-        bool connected = false;
-        bool calibrationMode = false;
-        bool timeoutDisableSent = false;
-    };
+    void handleLongPacket(const HAL::CommPacketView& packet);
+    void handleShortPacket(const HAL::CommPacketView& packet);
+    void setCalibrationMode(bool enableCalibration);
+    void applyControlOrHeartbeat(const HAL::CommPacketView& packet);
+    void submitDisable();
 
-    void pollLongChannels();
-    void pollShortChannels();
-    void handleLongPacket(HAL::CommInterface* source, const HAL::CommPacketView& packet);
-    void handleShortPacket(HAL::CommInterface* source, const HAL::CommPacketView& packet);
+    Motor& motor;
+    HAL::CommInterface* shortComm = nullptr;
+    HAL::CommInterface* longComm = nullptr;
 
-    void setCalibrationMode(uint8_t motorId, HAL::CommInterface* source, bool enableCalibration);
-    void applyControlOrHeartbeat(uint8_t motorId, const HAL::CommPacketView& packet);
-    void refreshSlotActivity(MotorSlot& slot);
-    void submitDisable(MotorSlot& slot);
-
-    uint32_t disconnectTimeoutMs = kDefaultDisconnectTimeoutMs;
-    MotorSlot slots[kMaxMotors] = {};
+    bool commSeen = false;
+    bool calibrationMode = false;
 
     ExtendedPacketHandler extendedHandler = nullptr;
     void* extendedHandlerContext = nullptr;
