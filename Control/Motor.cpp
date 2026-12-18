@@ -19,7 +19,7 @@ namespace Control
 Motor::Motor(HAL::MotorHardware& hardware_)
     : hardware(hardware_),
       motionController(encoder, adc),
-      feedbackSnapshot(encoder, adc, errorHandler, motionController)
+      feedbackSnapshot(encoder, errorHandler, motionController)
 {
 }
 
@@ -62,7 +62,7 @@ bool Motor::init(uint32_t highFrequencyHz_, uint32_t controlInputTimeoutMs_)
         state = MotorState::Stop;
     }
 
-    feedbackSnapshot.update1Khz(false, static_cast<uint8_t>(state));
+    feedbackSnapshot.update1Khz(static_cast<uint8_t>(state));
     return true;
 }
 
@@ -294,9 +294,7 @@ void Motor::runLoopScheduler()
     if(highFrequencyLoopPhase == highFrequencyLoopsPer1Khz - 1U)
     {
         run1KhzLoop();
-        feedbackSnapshot.update1Khz(
-            state == MotorState::Running,
-            static_cast<uint8_t>(state));
+        feedbackSnapshot.update1Khz(static_cast<uint8_t>(state));
     }
     else if(highFrequencyLoopPhase == 0U ||
             highFrequencyLoopPhase == highFrequencyLoopsPer4Khz ||

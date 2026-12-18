@@ -38,11 +38,9 @@ uint8_t getErrorStatusBits(
 
 MotorFeedbackSnapshot::MotorFeedbackSnapshot(
     Sensor::Encoder& encoder_,
-    Sensor::ADC& adc_,
     Control::ErrorHandler& errorHandler_,
     Control::MotionController& motionController_)
     : encoder(encoder_),
-      adc(adc_),
       errorHandler(errorHandler_),
       motionController(motionController_)
 {
@@ -75,8 +73,7 @@ void MotorFeedbackSnapshot::updateHighFrequency()
     ++sampleCount;
 }
 
-void MotorFeedbackSnapshot::update1Khz(
-    bool motorRunning, uint8_t motorState)
+void MotorFeedbackSnapshot::update1Khz(uint8_t motorState)
 {
     const uint32_t publicationSequence =
         snapshotPublicationSequence.load(std::memory_order_relaxed);
@@ -85,8 +82,7 @@ void MotorFeedbackSnapshot::update1Khz(
 
     const uint8_t errorStatus =
         getErrorStatusBits(errorHandler.errorStatus);
-    const bool protectionActive = errorStatus != 0U;
-    const uint32_t nextSequence = calibratorFeedbackSnapshot.sequence + 1U;
+    const uint32_t nextSequence = telemetryFeedbackSnapshot.sequence + 1U;
 
     if(sampleCount != 0U)
     {
@@ -121,49 +117,12 @@ void MotorFeedbackSnapshot::update1Khz(
         encoderPositionOffsetSumQ16 = 0;
     }
 
-    calibratorFeedbackSnapshot.sequence = nextSequence;
-    calibratorFeedbackSnapshot.motorReady =
-        motorRunning && !protectionActive;
-    calibratorFeedbackSnapshot.measuredIA = adc.analogValues.measuredIA;
-    calibratorFeedbackSnapshot.measuredIB = adc.analogValues.measuredIB;
-    calibratorFeedbackSnapshot.measuredIC = adc.analogValues.measuredIC;
-    calibratorFeedbackSnapshot.measuredVbus = adc.analogValues.Vbus;
-    calibratorFeedbackSnapshot.Q16_rawEncoder = encoder.Q16_rawEncoder;
-    calibratorFeedbackSnapshot.Q16_encoder = encoder.Q16_encoder;
-    calibratorFeedbackSnapshot.Q16_electricAngle =
-        encoder.Q16_electricAngle;
-    calibratorFeedbackSnapshot.RAD_accumulatedShaftAngle =
-        encoder.RAD_accumulatedShaftAngle;
-    calibratorFeedbackSnapshot.RAD_shaftAngularVelocity =
-        encoder.RAD_shaftAngularVelocity;
-    calibratorFeedbackSnapshot.state = motorState;
-
     telemetryFeedbackSnapshot.sequence = nextSequence;
     telemetryFeedbackSnapshot.state = motorState;
     telemetryFeedbackSnapshot.errorStatus = errorStatus;
 
     snapshotPublicationSequence.store(
         publicationSequence + 2U, std::memory_order_release);
-}
-
-CalibratorFeedbackSnapshot
-MotorFeedbackSnapshot::getCalibratorFeedbackSnapshot() const
-{
-    CalibratorFeedbackSnapshot result;
-    while(true)
-    {
-        const uint32_t sequenceBefore =
-            snapshotPublicationSequence.load(std::memory_order_acquire);
-        if((sequenceBefore & 1U) != 0U)
-            continue;
-
-        result = calibratorFeedbackSnapshot;
-        if(snapshotPublicationSequence.load(std::memory_order_acquire) ==
-           sequenceBefore)
-            break;
-    }
-
-    return result;
 }
 
 TelemetryFeedbackSnapshot MotorFeedbackSnapshot::getTelemetryFeedbackSnapshot() const

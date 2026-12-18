@@ -15,7 +15,6 @@
 
 #include "stdint.h"
 
-#include "ADC.hpp"
 #include "Encoder.hpp"
 #include "ErrorHandler.hpp"
 #include "MotionController.hpp"
@@ -56,32 +55,6 @@ struct MotorControlSnapshot
 };
 
 /*
- * Unfiltered instantaneous feedback dedicated to Calibrator routines so
- * alignment, resistance estimation and encoder calibration observe raw values.
- */
-struct CalibratorFeedbackSnapshot
-{
-    uint32_t sequence   = 0;
-    bool motorReady     = false;
-
-    /* ADC */
-    float measuredIA    = 0.0f;
-    float measuredIB    = 0.0f;
-    float measuredIC    = 0.0f;
-    float measuredVbus  = 0.0f;
-
-    /* Encoder, intentionally unfiltered for calibration accuracy. */
-    uint16_t Q16_rawEncoder                  = 0;
-    uint16_t Q16_encoder                     = 0;
-    uint16_t Q16_electricAngle               = 0;
-    float RAD_accumulatedShaftAngle          = 0.0f;
-    float RAD_shaftAngularVelocity           = 0.0f;
-
-    /* Motor */
-    uint8_t state = 0;
-};
-
-/*
  * 1 kHz box-averaged feedback for user-layer outer-loop control, fault
  * monitoring and host telemetry.
  */
@@ -116,23 +89,19 @@ class MotorFeedbackSnapshot
 public:
     MotorFeedbackSnapshot(
         Sensor::Encoder& encoder_,
-        Sensor::ADC& adc_,
         Control::ErrorHandler& errorHandler_,
         Control::MotionController& motionController_);
 
     void updateHighFrequency();
-    void update1Khz(bool motorRunning, uint8_t motorState);
+    void update1Khz(uint8_t motorState);
 
-    CalibratorFeedbackSnapshot getCalibratorFeedbackSnapshot() const;
     TelemetryFeedbackSnapshot getTelemetryFeedbackSnapshot() const;
 
 private:
     Sensor::Encoder& encoder;
-    Sensor::ADC& adc;
     Control::ErrorHandler& errorHandler;
     Control::MotionController& motionController;
 
-    CalibratorFeedbackSnapshot calibratorFeedbackSnapshot;
     TelemetryFeedbackSnapshot telemetryFeedbackSnapshot;
 
     /*

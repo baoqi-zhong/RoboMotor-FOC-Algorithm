@@ -1,6 +1,6 @@
 /**
  * @file ConfigLoader.cpp
- * @brief Flash configuration loading and saving implementation.
+ * @brief Single-motor calibration parameter serialization and deserialization implementation.
  * @author baoqi-zhong (zzhongas@connect.ust.hk)
  *
  * Part of RoboMotor-FOC-Algorithm.
@@ -9,535 +9,341 @@
  * This file is licensed under the MIT License.
  * See the LICENSE file in the project root for full license text.
  */
-#if 0
 #include "ConfigLoader.hpp"
-#include "FlashManager.hpp"
-#include "crc.h"
-#include <cstring>
 
-namespace Control
-{
-namespace ConfigLoader
-{
-/**
- * Flash 定义: 最后一个 Bank (2KB). 所有结构 8 字节对齐. 最后两个 Byte 为校验. 自动计算 address.
- */
+#include <cmath>
+#include <string.h>
 
-constexpr uint16_t FlashConfigPageSize            = 2048;
-constexpr uint16_t FlashChecksumSize              = 4;
-constexpr uint16_t FlashConfigPayloadMaxSize      = FlashConfigPageSize - FlashChecksumSize;
-constexpr uint16_t FlashAddressAlignment          = 8;
-constexpr uint8_t FlashConfigPage                 = 63;
+#include "CRC.hpp"
 
-constexpr uint16_t alignUp8(uint16_t value)
+namespace Control::ConfigLoader
 {
-    return (uint16_t)((value + (FlashAddressAlignment - 1)) & ~(FlashAddressAlignment - 1));
+namespace
+{
+
+uint16_t calculateBlobCrc(const CalibrationBlob& blob)
+{
+    const uint8_t* rawBytes = reinterpret_cast<const uint8_t*>(&blob);
+    return Utils::CRC::calculateCRC16(
+        rawBytes,
+        static_cast<uint16_t>(sizeof(CalibrationBlob) - sizeof(blob.crc16)));
 }
 
-constexpr uint16_t alignedSizeOf(uint16_t rawSize)
+bool isBlobHeaderAndCrcValid(const CalibrationBlob& blob, Status& outStatus)
 {
-    return alignUp8(rawSize);
+    if (blob.magic[0] != kCalibrationBlobMagic[0] ||
+        blob.magic[1] != kCalibrationBlobMagic[1])
+    {
+        outStatus = Status::InvalidMagic;
+        return false;
+    }
+
+    const uint16_t expectedCrc = calculateBlobCrc(blob);
+    const uint16_t storedCrc = blob.crc16;
+    if (storedCrc != expectedCrc)
+    {
+        outStatus = Status::InvalidCrc;
+        return false;
+    }
+
+    outStatus = Status::Ok;
+    return true;
 }
 
-constexpr uint16_t ADCConfigMaxSize               = alignedSizeOf((uint16_t)(sizeof(Sensor::ADC::ADCConfig)));
-constexpr uint16_t ADCCalibrationDataMaxSize      = alignedSizeOf((uint16_t)(sizeof(Sensor::ADC::ADCCalibrationData)));
-constexpr uint16_t EncoderConfigMaxSize           = alignedSizeOf((uint16_t)(sizeof(Sensor::Encoder::EncoderConfig)));
-constexpr uint16_t MotorConfigMaxSize             = alignedSizeOf((uint16_t)(sizeof(Control::FOC::MotorConfig)));
-constexpr uint16_t encoderCompensationTableSize   = 128;
-constexpr uint16_t FOCConfigMaxSize               = alignedSizeOf((uint16_t)(sizeof(Control::FOC::FOCConfig)));
-constexpr uint16_t MotorConfigMaxSize      = alignedSizeOf((uint16_t)(sizeof(Control::Motor::MotorConfig)));
-constexpr uint16_t ErrorHandlerConfigMaxSize      = alignedSizeOf((uint16_t)(sizeof(Control::ErrorHandler::ErrorHandlerConfig)));
-constexpr uint16_t PositionToCurrentPIDParamSize  = alignedSizeOf((uint16_t)(sizeof(Control::PIDParameters_t)));
-constexpr uint16_t PositionToVelocityPIDParamSize = alignedSizeOf((uint16_t)(sizeof(Control::PIDParameters_t)));
-constexpr uint16_t VelocityPIDParamSize           = alignedSizeOf((uint16_t)(sizeof(Control::PIDParameters_t)));
-constexpr uint16_t IqPIDParamSize                 = alignedSizeOf((uint16_t)(sizeof(Control::PIDParameters_t)));
-constexpr uint16_t IdPIDParamSize                 = alignedSizeOf((uint16_t)(sizeof(Control::PIDParameters_t)));
-
-constexpr uint16_t ADCConfigAddr                  = 0x00;
-constexpr uint16_t ADCCalibrationDataAddr         = alignUp8(ADCConfigAddr + ADCConfigMaxSize);
-constexpr uint16_t EncoderConfigAddr              = alignUp8(ADCCalibrationDataAddr + ADCCalibrationDataMaxSize);
-constexpr uint16_t MotorConfigAddr                = alignUp8(EncoderConfigAddr + EncoderConfigMaxSize);
-constexpr uint16_t encoderCompensationTableAddr   = alignUp8(MotorConfigAddr + MotorConfigMaxSize);
-constexpr uint16_t FOCConfigAddr                  = alignUp8(encoderCompensationTableAddr + encoderCompensationTableSize);
-constexpr uint16_t MotorConfigAddr         = alignUp8(FOCConfigAddr + FOCConfigMaxSize);
-constexpr uint16_t ErrorHandlerConfigAddr         = alignUp8(MotorConfigAddr + MotorConfigMaxSize);
-constexpr uint16_t PositionToCurrentPIDParamAddr  = alignUp8(ErrorHandlerConfigAddr + ErrorHandlerConfigMaxSize);
-constexpr uint16_t PositionToVelocityPIDParamAddr = alignUp8(PositionToCurrentPIDParamAddr + PositionToCurrentPIDParamSize);
-constexpr uint16_t VelocityPIDParamAddr           = alignUp8(PositionToVelocityPIDParamAddr + PositionToVelocityPIDParamSize);
-constexpr uint16_t IqPIDParamAddr                 = alignUp8(VelocityPIDParamAddr + VelocityPIDParamSize);
-constexpr uint16_t IdPIDParamAddr                 = alignUp8(IqPIDParamAddr + IqPIDParamSize);
-constexpr uint16_t ConfigTotalSize                = alignUp8(IdPIDParamAddr + IdPIDParamSize);
-
-static_assert((ADCConfigAddr % FlashAddressAlignment) == 0);
-static_assert((ADCCalibrationDataAddr % FlashAddressAlignment) == 0);
-static_assert((EncoderConfigAddr % FlashAddressAlignment) == 0);
-static_assert((MotorConfigAddr % FlashAddressAlignment) == 0);
-static_assert((encoderCompensationTableAddr % FlashAddressAlignment) == 0);
-static_assert((FOCConfigAddr % FlashAddressAlignment) == 0);
-static_assert((MotorConfigAddr % FlashAddressAlignment) == 0);
-static_assert((ErrorHandlerConfigAddr % FlashAddressAlignment) == 0);
-static_assert((PositionToCurrentPIDParamAddr % FlashAddressAlignment) == 0);
-static_assert((PositionToVelocityPIDParamAddr % FlashAddressAlignment) == 0);
-static_assert((VelocityPIDParamAddr % FlashAddressAlignment) == 0);
-static_assert(ConfigTotalSize <= FlashConfigPayloadMaxSize);
-static_assert(ADCConfigMaxSize                  >= sizeof(Sensor::ADC::ADCConfig));
-static_assert(ADCCalibrationDataMaxSize         >= sizeof(Sensor::ADC::ADCCalibrationData));
-static_assert(EncoderConfigMaxSize              >= sizeof(Sensor::Encoder::EncoderConfig));
-static_assert(MotorConfigMaxSize                >= sizeof(Control::FOC::MotorConfig));
-static_assert(FOCConfigMaxSize                  >= sizeof(Control::FOC::FOCConfig));
-static_assert(MotorConfigMaxSize         >= sizeof(Control::Motor::MotorConfig));
-static_assert(ErrorHandlerConfigMaxSize         >= sizeof(Control::ErrorHandler::ErrorHandlerConfig));
-static_assert(PositionToCurrentPIDParamSize     >= sizeof(Control::PIDParameters_t));
-static_assert(PositionToVelocityPIDParamSize    >= sizeof(Control::PIDParameters_t));
-static_assert(VelocityPIDParamSize              >= sizeof(Control::PIDParameters_t));
-
-
-alignas(8) uint8_t flashOperationBuffer[2048] = {0};
-
-ConfigLoaderError readPageToBuffer()
+bool isBlobParametersValid(const CalibrationBlob& blob, bool checkSinCos)
 {
-    uint32_t baseAddress = 0;
-    if(Drivers::FlashManager::getAddrFromPage(FlashConfigPage, &baseAddress) != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
+    if (blob.electricAngleDirectionReverse > 1U ||
+        blob.enableCompensation > 1U)
     {
-        return ConfigLoaderError::InvalidAddress;
+        return false;
     }
 
-    if(Drivers::FlashManager::flashRead(baseAddress, flashOperationBuffer, FlashConfigPageSize) != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
+    const float shaftAngleZeroOffset = blob.shaftAngleZeroOffset;
+    const float iaGain = blob.iaGain;
+    const float ibGain = blob.ibGain;
+    const float icGain = blob.icGain;
+    const float vbusGain = blob.vbusGain;
+    const float phaseResistance = blob.phaseResistance;
+    const float phaseInductance = blob.phaseInductance;
+    const float kv = blob.kv;
+
+    if (!std::isfinite(shaftAngleZeroOffset) ||
+        !std::isfinite(iaGain) || iaGain == 0.0f ||
+        !std::isfinite(ibGain) || ibGain == 0.0f ||
+        !std::isfinite(icGain) || icGain == 0.0f ||
+        !std::isfinite(vbusGain) || vbusGain <= 0.0f ||
+        !std::isfinite(phaseResistance) || phaseResistance < 0.0f ||
+        !std::isfinite(phaseInductance) || phaseInductance < 0.0f ||
+        !std::isfinite(kv) || kv < 0.0f)
     {
-        return ConfigLoaderError::FlashReadError;
+        return false;
     }
 
-    return ConfigLoaderError::NoError;
-}
-
-// Callback declarations
-void onEraseComplete(Drivers::FlashManager::FlashErrorState state);
-void onWriteComplete(Drivers::FlashManager::FlashErrorState state);
-
-ConfigLoaderError writeBufferBackToFlashAsync()
-{
-    uint32_t baseAddress = 0;
-    if(Drivers::FlashManager::getAddrFromPage(FlashConfigPage, &baseAddress) != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
+    if (checkSinCos)
     {
-        return ConfigLoaderError::InvalidAddress;
-    }
+        const float rawAOffset = blob.sinCosRawAOffset;
+        const float rawBOffset = blob.sinCosRawBOffset;
+        const float g0 = blob.sinCosInverseGain[0];
+        const float g1 = blob.sinCosInverseGain[1];
+        const float g2 = blob.sinCosInverseGain[2];
+        const float g3 = blob.sinCosInverseGain[3];
 
-    const uint32_t calculatedCRC = HAL_CRC_Calculate(&hcrc, (uint32_t*)flashOperationBuffer, FlashConfigPayloadMaxSize / 4);
-    *(uint32_t*)&flashOperationBuffer[FlashConfigPayloadMaxSize] = calculatedCRC;
-
-    // Start with Erase
-    Drivers::FlashManager::FlashErrorState eraseState = Drivers::FlashManager::erasePageAsync(FlashConfigPage, onEraseComplete);
-    
-    if(eraseState == Drivers::FlashManager::FlashErrorState::FLASH_BUSY)
-    {
-        return ConfigLoaderError::FlashBusy;
-    }
-    
-    if(eraseState != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-    {
-        return ConfigLoaderError::FlashEraseError;
-    }
-
-    return ConfigLoaderError::OperationStarted;
-}
-
-void onEraseComplete(Drivers::FlashManager::FlashErrorState state)
-{
-    if(state != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-    {
-        // Erase failed
-        // Handle error?
-        return;
-    }
-
-    // Proceed to Write
-    uint32_t baseAddress = 0;
-    Drivers::FlashManager::getAddrFromPage(FlashConfigPage, &baseAddress);
-    
-    Drivers::FlashManager::flashWriteAsync(flashOperationBuffer, baseAddress, FlashConfigPageSize, onWriteComplete);
-}
-
-void onWriteComplete(Drivers::FlashManager::FlashErrorState state)
-{
-    if(state != Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-    {
-        // Write failed
-        return;
-    }
-    // Success
-}
-
-ConfigLoaderError loadConfigToBufferFromFlash()
-{
-    ConfigLoaderError err = readPageToBuffer();
-    if(err)
-    {
-        return err;
-    }
-
-    // check checksum
-    const uint32_t calculatedCRC = HAL_CRC_Calculate(&hcrc, (uint32_t*)flashOperationBuffer, FlashConfigPayloadMaxSize / 4);
-    
-    // Checksum stored at the end of the payload
-    const uint32_t storedCRC = *(uint32_t*)&flashOperationBuffer[FlashConfigPayloadMaxSize];
-
-    if(calculatedCRC == storedCRC)
-    {
-        return ConfigLoaderError::NoError;
-    }
-    return ConfigLoaderError::ChecksumError;
-}
-
-void unpackConfigFromBuffer(uint16_t offset, void* destination, uint16_t destinationSize)
-{
-    if(destination == nullptr)
-    {
-        return;
-    }
-
-    for(uint16_t i = 0; i < destinationSize; i++)
-    {
-        ((uint8_t*)destination)[i] = flashOperationBuffer[offset + i];
-    }
-}
-
-void packConfigToBuffer(uint16_t offset, const void* source, uint16_t sourceSize)
-{
-    if(source == nullptr)
-    {
-        return;
-    }
-
-    for(uint16_t i = 0; i < sourceSize; i++)
-    {
-        flashOperationBuffer[offset + i] = ((const uint8_t*)source)[i];
-    }
-}
-
-
-void init()
-{
-    Drivers::FlashManager::init();
-    for(uint16_t i = 0; i < FlashConfigPageSize; i++)
-    {
-        flashOperationBuffer[i] = 0xFF;
-    }
-}
-
-ConfigLoaderState currentState = ConfigLoaderState::IDLE;
-uint8_t flashOpDone = false; 
-Drivers::FlashManager::FlashErrorState flashOpResult;
-
-
-// Callback
-void onFlashCallback(Drivers::FlashManager::FlashErrorState state)
-{
-    flashOpResult = state;
-    flashOpDone = true;
-}
-
-/**
- * 状态机: 专门为写入 config 设计的状态机. 
- * 由外部调用 saveAllConfigToFlashAsync() 触发, 将当前配置打包到 buffer, 擦除 Flash, 写入 Flash, 等待完成.
- */
-void update()
-{
-    // 1. Update Drivers
-    Drivers::FlashManager::update();
-
-    // 2. State Machine
-    switch (currentState)
-    {
-    case ConfigLoaderState::IDLE:
-        break;
-
-    case ConfigLoaderState::PREPARE_BUFFER:
+        if (!std::isfinite(rawAOffset) || !std::isfinite(rawBOffset) ||
+            !std::isfinite(g0) || !std::isfinite(g1) ||
+            !std::isfinite(g2) || !std::isfinite(g3))
         {
-            // Pack data
-            const Control::PIDParameters_t positionToCurrentPIDParam = Control::Motor::positionToCurrentPID.getParameters();
-            const Control::PIDParameters_t positionToVelocityPIDParam = Control::Motor::positionToVelocityPID.getParameters();
-            const Control::PIDParameters_t velocityPIDParam = Control::Motor::velocityToCurrentPID.getParameters();
-            const Control::PIDParameters_t iqPIDParam = Control::FOC::IqPID.getParameters();
-            const Control::PIDParameters_t idPIDParam = Control::FOC::IdPID.getParameters();
-
-            packConfigToBuffer(ADCConfigAddr, &Sensor::ADC::adcConfig, sizeof(Sensor::ADC::ADCConfig));
-            packConfigToBuffer(ADCCalibrationDataAddr, &Sensor::ADC::adcCalibrationData, sizeof(Sensor::ADC::ADCCalibrationData));
-            packConfigToBuffer(EncoderConfigAddr, &Sensor::Encoder::encoderConfig, sizeof(Sensor::Encoder::EncoderConfig));
-            packConfigToBuffer(MotorConfigAddr, &Control::FOC::motorConfig, sizeof(Control::FOC::MotorConfig));
-            packConfigToBuffer(FOCConfigAddr, &Control::FOC::focConfig, sizeof(Control::FOC::FOCConfig));
-            packConfigToBuffer(MotorConfigAddr, &Control::Motor::MotorConfig, sizeof(Control::Motor::MotorConfig));
-            packConfigToBuffer(ErrorHandlerConfigAddr, &Control::ErrorHandler::errorHandlerConfig, sizeof(Control::ErrorHandler::ErrorHandlerConfig));
-            packConfigToBuffer(PositionToCurrentPIDParamAddr, &positionToCurrentPIDParam, sizeof(Control::PIDParameters_t));
-            packConfigToBuffer(PositionToVelocityPIDParamAddr, &positionToVelocityPIDParam, sizeof(Control::PIDParameters_t));
-            packConfigToBuffer(VelocityPIDParamAddr, &velocityPIDParam, sizeof(Control::PIDParameters_t));
-            packConfigToBuffer(IqPIDParamAddr, &iqPIDParam, sizeof(Control::PIDParameters_t));
-            packConfigToBuffer(IdPIDParamAddr, &idPIDParam, sizeof(Control::PIDParameters_t));
-            
-            // CRC
-            const uint32_t calculatedCRC = HAL_CRC_Calculate(&hcrc, (uint32_t*)flashOperationBuffer, FlashConfigPayloadMaxSize / 4);
-            *(uint32_t*)&flashOperationBuffer[FlashConfigPayloadMaxSize] = calculatedCRC;
-
-            currentState = ConfigLoaderState::START_ERASE;
+            return false;
         }
-        break;
 
-    case ConfigLoaderState::START_ERASE:
-        flashOpDone = false;
-        if (Drivers::FlashManager::erasePageAsync(FlashConfigPage, onFlashCallback) == Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
+        const float determinant = g0 * g3 - g1 * g2;
+        if (!std::isfinite(determinant) || determinant == 0.0f)
         {
-            currentState = ConfigLoaderState::WAIT_ERASE;
+            return false;
         }
-        else
+    }
+
+    return true;
+}
+
+} // namespace
+
+Status pack(const CalibrationTarget& target, CalibrationBlob& outBlob)
+{
+    if (target.motor == nullptr)
+    {
+        return Status::InvalidArgument;
+    }
+
+    const Sensor::EncoderConfig& encoderConfig = target.motor->encoder.getConfig();
+    const Sensor::ADCCalibrationData& adcConfig = target.motor->adc.getConfig();
+    const Control::FOCConfig& focConfig = target.motor->motionController.getConfig().focConfig;
+
+    CalibrationBlob blob{};
+    blob.magic[0] = kCalibrationBlobMagic[0];
+    blob.magic[1] = kCalibrationBlobMagic[1];
+
+    blob.electricAngleDirectionReverse = encoderConfig.electricAngleDirectionReverse ? 1U : 0U;
+    blob.enableCompensation = encoderConfig.enableCompensation ? 1U : 0U;
+    blob.electricAngleZeroOffsetQ16 = encoderConfig.electricAngleZeroOffsetQ16;
+    blob.shaftAngleZeroOffset = encoderConfig.shaftAngleZeroOffset;
+    for (uint16_t i = 0U; i < kEncoderCompTableLength; ++i)
+    {
+        blob.encoderCompensationTable[i] = encoderConfig.compensationTable[i];
+    }
+
+    if (target.sinCosEncoder != nullptr)
+    {
+        const Sensor::SinCosEncoderCalibrationData& sinCosConfig =
+            target.sinCosEncoder->getConfig();
+        blob.sinCosRawAOffset = sinCosConfig.rawAOffset;
+        blob.sinCosRawBOffset = sinCosConfig.rawBOffset;
+        for (uint8_t i = 0U; i < 4U; ++i)
         {
-            currentState = ConfigLoaderState::IDLE; // Error trigger?
+            blob.sinCosInverseGain[i] = sinCosConfig.inverseGain[i];
         }
-        break;
-
-    case ConfigLoaderState::WAIT_ERASE:
-        if (flashOpDone)
-        {
-            if (flashOpResult == Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-            {
-                currentState = ConfigLoaderState::START_WRITE;
-            }
-            else
-            {
-                currentState = ConfigLoaderState::IDLE; // Failed
-            }
-        }
-        break;
-    
-    case ConfigLoaderState::START_WRITE:
-        flashOpDone = false;
-        {
-            uint32_t baseAddress = 0;
-            Drivers::FlashManager::getAddrFromPage(FlashConfigPage, &baseAddress);
-            if (Drivers::FlashManager::flashWriteAsync(flashOperationBuffer, baseAddress, FlashConfigPageSize, onFlashCallback) == Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-            {
-                currentState = ConfigLoaderState::WAIT_WRITE;
-            }
-            else
-            {
-                currentState = ConfigLoaderState::IDLE;
-            }
-        }
-        break;
-
-    case ConfigLoaderState::WAIT_WRITE:
-        if (flashOpDone)
-        {
-            currentState = ConfigLoaderState::IDLE; // Complete
-        }
-        break;
-
-    default:
-        currentState = ConfigLoaderState::IDLE;
-        break;
-    }
-}
-
-ConfigLoaderError loadAllConfigFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Sensor::ADC::ADCCalibrationData adcCalibrationData;
-    Sensor::Encoder::EncoderConfig encoderConfig;
-    Control::FOC::MotorConfig motorConfig;
-    Control::FOC::FOCConfig focConfig;
-    Control::Motor::MotorConfig MotorConfig;
-    Control::ErrorHandler::ErrorHandlerConfig errorHandlerConfig;
-
-    unpackConfigFromBuffer(ADCCalibrationDataAddr, &adcCalibrationData, sizeof(Sensor::ADC::ADCCalibrationData));
-    unpackConfigFromBuffer(EncoderConfigAddr, &encoderConfig, sizeof(Sensor::Encoder::EncoderConfig));
-    unpackConfigFromBuffer(MotorConfigAddr, &motorConfig, sizeof(Control::FOC::MotorConfig));
-    unpackConfigFromBuffer(FOCConfigAddr, &focConfig, sizeof(Control::FOC::FOCConfig));
-    unpackConfigFromBuffer(MotorConfigAddr, &MotorConfig, sizeof(Control::Motor::MotorConfig));
-    unpackConfigFromBuffer(ErrorHandlerConfigAddr, &errorHandlerConfig, sizeof(Control::ErrorHandler::ErrorHandlerConfig));
-    Control::PIDParameters_t positionToCurrentPIDParam = {};
-    Control::PIDParameters_t positionToVelocityPIDParam = {};
-    Control::PIDParameters_t velocityPIDParam = {};
-    Control::PIDParameters_t iqPIDParam = {};
-    Control::PIDParameters_t idPIDParam = {};
-
-    unpackConfigFromBuffer(PositionToCurrentPIDParamAddr, &positionToCurrentPIDParam, sizeof(Control::PIDParameters_t));
-    unpackConfigFromBuffer(PositionToVelocityPIDParamAddr, &positionToVelocityPIDParam, sizeof(Control::PIDParameters_t));
-    unpackConfigFromBuffer(VelocityPIDParamAddr, &velocityPIDParam, sizeof(Control::PIDParameters_t));
-    unpackConfigFromBuffer(IqPIDParamAddr, &iqPIDParam, sizeof(Control::PIDParameters_t));
-    unpackConfigFromBuffer(IdPIDParamAddr, &idPIDParam, sizeof(Control::PIDParameters_t));
-
-    Sensor::ADC::adcCalibrationData = adcCalibrationData;
-    Sensor::Encoder::setConfig(&encoderConfig);
-    Control::FOC::setMotorConfig(&motorConfig);
-    Control::FOC::setFOCConfig(&focConfig);
-    Control::Motor::setConfig(&MotorConfig);
-    Control::ErrorHandler::setConfig(&errorHandlerConfig);
-
-    Control::Motor::positionToCurrentPID.setParameters(positionToCurrentPIDParam);
-    Control::Motor::positionToVelocityPID.setParameters(positionToVelocityPIDParam);
-    Control::Motor::velocityToCurrentPID.setParameters(velocityPIDParam);
-    Control::FOC::IqPID.setParameters(iqPIDParam);
-    Control::FOC::IdPID.setParameters(idPIDParam);
-
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError saveAllConfigToFlashAsync()
-{
-    if(currentState != ConfigLoaderState::IDLE)
-        return ConfigLoaderError::FlashBusy;
-
-    currentState = ConfigLoaderState::PREPARE_BUFFER;
-    return ConfigLoaderError::OperationStarted;
-}
-
-ConfigLoaderError loadADCCalibrationDataFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Sensor::ADC::ADCCalibrationData adcCalibrationData;
-
-    unpackConfigFromBuffer(ADCCalibrationDataAddr, &adcCalibrationData, sizeof(Sensor::ADC::ADCCalibrationData));
-    Sensor::ADC::adcCalibrationData = adcCalibrationData;
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadEncoderConfigFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Sensor::Encoder::EncoderConfig encoderConfig;
-    unpackConfigFromBuffer(EncoderConfigAddr, &encoderConfig, sizeof(Sensor::Encoder::EncoderConfig));
-    Sensor::Encoder::setConfig(&encoderConfig);
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadMotorConfigFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Control::FOC::MotorConfig motorConfig;
-    unpackConfigFromBuffer(MotorConfigAddr, &motorConfig, sizeof(Control::FOC::MotorConfig));
-    Control::FOC::setMotorConfig(&motorConfig);
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadFOCConfigFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Control::FOC::FOCConfig focConfig;
-    unpackConfigFromBuffer(FOCConfigAddr, &focConfig, sizeof(Control::FOC::FOCConfig));
-    Control::FOC::setFOCConfig(&focConfig);
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadMotorFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Control::Motor::MotorConfig MotorConfig;
-    unpackConfigFromBuffer(MotorConfigAddr, &MotorConfig, sizeof(Control::Motor::MotorConfig));
-    Control::Motor::setConfig(&MotorConfig);
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadErrorHandlerConfigFromFlash()
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Control::ErrorHandler::ErrorHandlerConfig errorHandlerConfig;
-    unpackConfigFromBuffer(ErrorHandlerConfigAddr, &errorHandlerConfig, sizeof(Control::ErrorHandler::ErrorHandlerConfig));
-    Control::ErrorHandler::setConfig(&errorHandlerConfig);
-    
-    return ConfigLoaderError::NoError;
-}
-
-ConfigLoaderError loadPIDConfigFromFlash(PIDType pidType)
-{
-    ConfigLoaderError err = loadConfigToBufferFromFlash();
-    if(err)
-    {
-        return err;
-    }
-
-    Control::PIDParameters_t pidParam = {};
-
-    switch(pidType)
-    {
-    case PIDType::PositionToCurrentPID:
-        unpackConfigFromBuffer(PositionToCurrentPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::Motor::positionToCurrentPID.setParameters(pidParam);
-        break;
-    case PIDType::PositionToVelocityPID:
-        unpackConfigFromBuffer(PositionToVelocityPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::Motor::positionToVelocityPID.setParameters(pidParam);
-        break;
-    case PIDType::VelocityPID:
-        unpackConfigFromBuffer(VelocityPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::Motor::velocityToCurrentPID.setParameters(pidParam);
-        break;
-    case PIDType::IqPID:
-        unpackConfigFromBuffer(IqPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::FOC::IqPID.setParameters(pidParam);
-        break;
-    case PIDType::IdPID:
-        unpackConfigFromBuffer(IdPIDParamAddr, &pidParam, sizeof(Control::PIDParameters_t));
-        Control::FOC::IdPID.setParameters(pidParam);
-        break;
-    default:
-        break;
-    }
-
-    return ConfigLoaderError::NoError;
-}
-
-
-ConfigLoaderError waitForLastOperation(uint32_t timeout)
-{
-    if(Drivers::FlashManager::waitForLastOperation(timeout) == Drivers::FlashManager::FlashErrorState::FLASH_SUCCESS)
-    {
-        return ConfigLoaderError::NoError;
     }
     else
     {
-        return ConfigLoaderError::FlashTimeout;
+        blob.sinCosRawAOffset = 0.0f;
+        blob.sinCosRawBOffset = 0.0f;
+        blob.sinCosInverseGain[0] = 1.0f;
+        blob.sinCosInverseGain[1] = 0.0f;
+        blob.sinCosInverseGain[2] = 0.0f;
+        blob.sinCosInverseGain[3] = 1.0f;
     }
+
+    blob.iaOffset = adcConfig.IAOffset;
+    blob.ibOffset = adcConfig.IBOffset;
+    blob.icOffset = adcConfig.ICOffset;
+    blob.iaGain = adcConfig.IAGain;
+    blob.ibGain = adcConfig.IBGain;
+    blob.icGain = adcConfig.ICGain;
+    blob.vbusGain = adcConfig.VbusGain;
+
+    blob.phaseResistance = focConfig.phaseResistance;
+    blob.phaseInductance = focConfig.phaseInductance;
+    blob.kv = focConfig.kv;
+
+    blob.crc16 = calculateBlobCrc(blob);
+
+    if (!isBlobParametersValid(blob, true))
+    {
+        return Status::InvalidParameter;
+    }
+
+    outBlob = blob;
+    return Status::Ok;
 }
 
-} // namespace ConfigLoader
-} // namespace Control
+Status serialize(
+    const CalibrationTarget& target,
+    uint8_t* outBuffer,
+    uint16_t bufferSize,
+    uint16_t* outWrittenLength)
+{
+    if (outWrittenLength != nullptr)
+    {
+        *outWrittenLength = 0U;
+    }
 
-#endif
+    if (outBuffer == nullptr)
+    {
+        return Status::InvalidArgument;
+    }
+
+    if (bufferSize < kBlobSize)
+    {
+        return Status::BufferTooSmall;
+    }
+
+    CalibrationBlob blob{};
+    const Status packStatus = pack(target, blob);
+    if (packStatus != Status::Ok)
+    {
+        return packStatus;
+    }
+
+    memcpy(outBuffer, &blob, kBlobSize);
+    if (outWrittenLength != nullptr)
+    {
+        *outWrittenLength = kBlobSize;
+    }
+    return Status::Ok;
+}
+
+Status deserialize(
+    const uint8_t* buffer,
+    uint16_t length,
+    CalibrationBlob& outBlob)
+{
+    if (buffer == nullptr)
+    {
+        return Status::InvalidArgument;
+    }
+
+    if (length < kBlobSize)
+    {
+        return Status::BufferTooSmall;
+    }
+
+    CalibrationBlob blob{};
+    memcpy(&blob, buffer, kBlobSize);
+
+    Status headerStatus = Status::Ok;
+    if (!isBlobHeaderAndCrcValid(blob, headerStatus))
+    {
+        return headerStatus;
+    }
+
+    if (!isBlobParametersValid(blob, true))
+    {
+        return Status::InvalidParameter;
+    }
+
+    outBlob = blob;
+    return Status::Ok;
+}
+
+Status validate(const uint8_t* buffer, uint16_t length)
+{
+    CalibrationBlob blob{};
+    return deserialize(buffer, length, blob);
+}
+
+Status apply(const CalibrationTarget& target, const CalibrationBlob& blob)
+{
+    if (target.motor == nullptr)
+    {
+        return Status::InvalidArgument;
+    }
+
+    Status headerStatus = Status::Ok;
+    if (!isBlobHeaderAndCrcValid(blob, headerStatus))
+    {
+        return headerStatus;
+    }
+
+    const bool hasSinCos = (target.sinCosEncoder != nullptr);
+    if (!isBlobParametersValid(blob, hasSinCos))
+    {
+        return Status::InvalidParameter;
+    }
+
+    const Sensor::EncoderConfig prevEncoderConfig = target.motor->encoder.getConfig();
+    const Sensor::ADCCalibrationData prevAdcConfig = target.motor->adc.getConfig();
+    const Control::MotionControllerConfig prevMotionConfig = target.motor->motionController.getConfig();
+    const Sensor::SinCosEncoderCalibrationData prevSinCosConfig =
+        hasSinCos ? target.sinCosEncoder->getConfig() : Sensor::SinCosEncoderCalibrationData{};
+
+    Sensor::EncoderConfig nextEncoderConfig = prevEncoderConfig;
+    nextEncoderConfig.electricAngleDirectionReverse = (blob.electricAngleDirectionReverse != 0U);
+    nextEncoderConfig.enableCompensation = (blob.enableCompensation != 0U);
+    nextEncoderConfig.electricAngleZeroOffsetQ16 = blob.electricAngleZeroOffsetQ16;
+    nextEncoderConfig.shaftAngleZeroOffset = blob.shaftAngleZeroOffset;
+    for (uint16_t i = 0U; i < kEncoderCompTableLength; ++i)
+    {
+        nextEncoderConfig.compensationTable[i] = blob.encoderCompensationTable[i];
+    }
+
+    Sensor::ADCCalibrationData nextAdcConfig = prevAdcConfig;
+    nextAdcConfig.IAOffset = blob.iaOffset;
+    nextAdcConfig.IBOffset = blob.ibOffset;
+    nextAdcConfig.ICOffset = blob.icOffset;
+    nextAdcConfig.IAGain = blob.iaGain;
+    nextAdcConfig.IBGain = blob.ibGain;
+    nextAdcConfig.ICGain = blob.icGain;
+    nextAdcConfig.VbusGain = blob.vbusGain;
+
+    Control::MotionControllerConfig nextMotionConfig = prevMotionConfig;
+    nextMotionConfig.focConfig.phaseResistance = blob.phaseResistance;
+    nextMotionConfig.focConfig.phaseInductance = blob.phaseInductance;
+    nextMotionConfig.focConfig.kv = blob.kv;
+
+    Sensor::SinCosEncoderCalibrationData nextSinCosConfig = prevSinCosConfig;
+    if (hasSinCos)
+    {
+        nextSinCosConfig.rawAOffset = blob.sinCosRawAOffset;
+        nextSinCosConfig.rawBOffset = blob.sinCosRawBOffset;
+        for (uint8_t i = 0U; i < 4U; ++i)
+        {
+            nextSinCosConfig.inverseGain[i] = blob.sinCosInverseGain[i];
+        }
+    }
+
+    const bool applied =
+        target.motor->encoder.setConfig(nextEncoderConfig) &&
+        target.motor->adc.setConfig(nextAdcConfig) &&
+        target.motor->motionController.setConfig(nextMotionConfig) &&
+        (!hasSinCos || target.sinCosEncoder->setConfig(nextSinCosConfig));
+
+    if (!applied)
+    {
+        (void)target.motor->encoder.setConfig(prevEncoderConfig);
+        (void)target.motor->adc.setConfig(prevAdcConfig);
+        (void)target.motor->motionController.setConfig(prevMotionConfig);
+        if (hasSinCos)
+        {
+            (void)target.sinCosEncoder->setConfig(prevSinCosConfig);
+        }
+        return Status::InvalidParameter;
+    }
+
+    return Status::Ok;
+}
+
+Status deserializeAndApply(
+    const CalibrationTarget& target,
+    const uint8_t* buffer,
+    uint16_t length)
+{
+    CalibrationBlob blob{};
+    const Status status = deserialize(buffer, length, blob);
+    if (status != Status::Ok)
+    {
+        return status;
+    }
+
+    return apply(target, blob);
+}
+
+} // namespace Control::ConfigLoader
