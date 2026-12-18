@@ -64,6 +64,14 @@ public:
      */
     HAL::CommError sendTelemetryFeedback();
 
+    /**
+     * @brief Send a 4-byte CommandAck (0x0009) response on the long channel (or active channel).
+     */
+    HAL::CommError sendCommandAck(
+        uint16_t ackedCmdId,
+        uint8_t ackedSeq,
+        CommandAckError errorCode);
+
     bool isConnected() const;
     bool isInCalibrationMode() const { return calibrationMode; }
 

@@ -104,14 +104,14 @@ CAN 载荷逐字节布局（总长 `1 + M` Bytes，`0 <= M <= 7`）：
 | `0x0006` | `ControlOpenLoopSpd` | 上位机 -> 下位机 | 6 | 7 | CAN / CDC | 开环匀速旋转电压控制 |
 | `0x0007` | `ControlDirectDuty` | 上位机 -> 下位机 | 6 | 7 | CAN / CDC | 三相直接占空比控制 |
 | `0x0008` | `FeedbackTelemetry` | 下位机 -> 上位机 | 7 | 8 | CAN / CDC | 精简版电机遥测反馈 |
-| `0x0009` | `CommandAck` | 下位机 -> 上位机 | 4 | 5 | CAN / CDC | 命令应答帧（预留） |
+| `0x0009` | `CommandAck` | 下位机 -> 上位机 | 4 | 5 | CAN / CDC | 命令应答帧 |
 | `0x000A ~ 0x000F` | 预留 | - | `<= 7` | `<= 8` | CAN / CDC | 预留给后续 CAN 短帧命令 |
-| `0x0010` | `CalibrationMode` | 上位机 -> 下位机 | 1 | 2 | 仅 CDC / UART | 进入/退出校准模式（高优先级抢占 CAN 短包） |
-| `0x0011` | `FeedbackCalibration` | 下位机 -> 上位机 | 变长 | 变长 | 仅 CDC / UART | 校准用完整 1 kHz 采样流（预留） |
-| `0x0012` | `ConfigRead` | 双向 | 变长 | 变长 | 仅 CDC / UART | 读取序列化配置（预留） |
-| `0x0013` | `ConfigWrite` | 上位机 -> 下位机 | 变长 | 变长 | 仅 CDC / UART | 写入序列化配置块（预留） |
-| `0x0014` | `ConfigApply` | 上位机 -> 下位机 | 变长 | 变长 | 仅 CDC / UART | 校验并应用配置（预留） |
-| `0x0015` | `ConfigSaveFlash` | 上位机 -> 下位机 | 变长 | 变长 | 仅 CDC / UART | 序列化配置落盘至 Flash（预留） |
+| `0x0010` | `CalibrationMode` | 上位机 -> 下位机 | 1 | 2 | 仅 CDC / UART | 进入/退出校准模式（返回 `CommandAck`） |
+| `0x0011` | `FeedbackCalibration` | 下位机 -> 上位机 | 36 | 37 | 仅 CDC / UART | 校准模式下的 1 kHz 完整实时反馈流 |
+| `0x0012` | `ConfigRead` | 双向 | 请求 0 / 响应 197 | 请求 1 / 响应 198 | 仅 CDC / UART | 读取当前生效的 `CalibrationBlob`（失败返回 `CommandAck`） |
+| `0x0013` | `ConfigWrite` | 上位机 -> 下位机 | 197 | 198 | 仅 CDC / UART | 校验并暂存 `CalibrationBlob` 至 RAM（返回 `CommandAck`） |
+| `0x0014` | `ConfigApply` | 上位机 -> 下位机 | 0 或 197 | 1 或 198 | 仅 CDC / UART | 仅在 `Disabled` 态原子应用暂存或随帧下发的配置（返回 `CommandAck`） |
+| `0x0015` | `ConfigSaveFlash` | 上位机 -> 下位机 | 0 | 1 | 仅 CDC / UART | 仅在 `Disabled` 态将当前生效配置写入非易失存储并回读校验（返回 `CommandAck`） |
 
 ---
 
@@ -212,12 +212,55 @@ CAN 载荷逐字节布局（总长 `1 + M` Bytes，`0 <= M <= 7`）：
 
 ### 4.9 `0x0010` CalibrationMode（校准模式切换，仅长包流式信道）
 
-仅允许通过 USB CDC / 串口等 `VariableLength` 信道发送。切换瞬间会自动向目标电机下发一次 `Disabled` 以避免跨信道残留指令。
+仅允许通过 USB CDC / 串口等 `VariableLength` 信道发送。切换瞬间会自动向目标电机下发一次 `Disabled` 以避免跨信道残留指令，并返回 `CommandAck`（`0x0009`）。
 
 | CDC `data` Index | 长度 | 数据类型 | 字段名 | 说明 |
 | :--- | :---: | :--- | :--- | :--- |
 | `0` | 1 | `uint8_t` | `motorId` | 目标电机 ID（`0 ~ 14`），`0xFF` 表示广播全部绑定该长包信道的电机 |
 | `1` | 1 | `uint8_t` | `enter` | `1`: 进入校准模式（停止 CAN 短包收发，切至长包）；`0`: 退出校准模式（恢复短包） |
+
+### 4.10 `0x0012 ~ 0x0015` 校准参数读写与落盘（仅长包流式信道）
+
+所有校准配置读写命令均操作同一套定长 197 Bytes 的 `Control::CalibrationBlob` 二进制结构（小端序、紧凑无填充，见下表）。下位机收到上述扩展命令时会刷新 200 ms 通信超时计时，避免配置期间触发断连或 Demo 运动抢占。
+
+`CalibrationBlob`（197 Bytes）字节布局：
+
+| Blob Byte Index | 长度 | 数据类型 | 字段名 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `0..1` | 2 | `uint8_t[2]` | `magic` | 固定 `'B'` (`0x42`), `'Q'` (`0x51`) |
+| `2` | 1 | `uint8_t` | `enableCompensation` | 64 点编码器补偿开关（`0` 或 `1`） |
+| `3..4` | 2 | `uint16_t` | `electricAngleZeroOffsetQ16` | 电角度零偏（Q16） |
+| `5..8` | 4 | `float` | `shaftAngleZeroOffset` | 输出轴零偏（Q16 单位 float） |
+| `9..136` | 128 | `int16_t[64]` | `encoderCompensationTable` | 64 点编码器非线性误差补偿表（Q16） |
+| `137..140` | 4 | `float` | `sinCosRawAOffset` | 霍尔 Sin/Cos 通道 A 零偏 |
+| `141..144` | 4 | `float` | `sinCosRawBOffset` | 霍尔 Sin/Cos 通道 B 零偏 |
+| `145..160` | 16 | `float[4]` | `sinCosInverseGain` | 2x2 行主序逆增益矩阵 |
+| `161..166` | 6 | `uint16_t[3]` | `iaOffset, ibOffset, icOffset` | 三相电流 ADC 初始零偏 |
+| `167..178` | 12 | `float[3]` | `iaGain, ibGain, icGain` | 三相电流 ADC 增益 |
+| `179..182` | 4 | `float` | `vbusGain` | 母线电压 ADC 增益 |
+| `183..186` | 4 | `float` | `phaseResistance` | 相电阻（Ohm） |
+| `187..190` | 4 | `float` | `phaseInductance` | 相电感（H） |
+| `191..194` | 4 | `float` | `kv` | 电机 KV（RPM/V） |
+| `195..196` | 2 | `uint16_t` | `crc16` | RoboMaster CRC16，覆盖 Blob Byte `0..194` |
+
+各命令交互流程：
+
+- `0x0012` `ConfigRead`：
+  - 请求（上位机 -> 下位机）：`data = [motorId]`（`data_length = 1`，无需电机处于 `Disabled`）。
+  - 正常响应（下位机 -> 上位机）：`cmd_id = 0x0012`，`data = [motorId][CalibrationBlob:197B]`（`data_length = 198`）。
+  - 异常响应：`CommandAck`（`0x0009`）。
+- `0x0013` `ConfigWrite`：
+  - 请求（上位机 -> 下位机）：`data = [motorId][CalibrationBlob:197B]`（`data_length = 198`）。
+  - 行为：校验长度、Magic、CRC16 与参数范围，通过后暂存到该电机的 RAM 缓存，不立即修改运行态参数。
+  - 响应：`CommandAck`（`0x0009`）。
+- `0x0014` `ConfigApply`：
+  - 请求（上位机 -> 下位机）：`data = [motorId]`（`data_length = 1`，应用 `ConfigWrite` 暂存的配置）或 `data = [motorId][CalibrationBlob:197B]`（`data_length = 198`，直接校验并应用）。
+  - 安全限制：仅在目标电机处于 `MotorState::Disabled` 时允许应用，否则返回 `MotorNotDisabled`（`0x05`）；应用过程在临界区内原子完成，仅覆盖校准字段，保留极对数、减速比、频率、PID 与保护阈值。
+  - 响应：`CommandAck`（`0x0009`）。
+- `0x0015` `ConfigSaveFlash`：
+  - 请求（上位机 -> 下位机）：`data = [motorId]`（`data_length = 1`）。
+  - 安全限制：仅在目标电机处于 `MotorState::Disabled` 时允许落盘，否则返回 `MotorNotDisabled`（`0x05`）。下位机序列化当前生效配置写入该电机非易失槽位（E84TriFOC 为 RRAM `m33_calib_nvm + motorId * 256`）并回读比对校验。
+  - 响应：`CommandAck`（`0x0009`）。
 
 ---
 
@@ -257,14 +300,49 @@ CAN 载荷逐字节布局（总长 `1 + M` Bytes，`0 <= M <= 7`）：
 | `4` | `Running` | 正常运行中 |
 | `5` | `Disabled` | 用户主动关闭或 200 ms 通信丢失保护停机 |
 
-### 5.2 `0x0009` CommandAck（命令应答帧，预留，总长 5 Bytes）
+### 5.2 `0x0009` CommandAck（命令应答帧，总长 5 Bytes）
 
 | Byte Index | 长度 | 数据类型 | 字段名 | 说明 |
 | :--- | :---: | :--- | :--- | :--- |
 | `0` | 1 | `uint8_t` | CAN: `cmd_id` / CDC: `motorId` | CAN 固定为 `0x09`；CDC 为来源电机 `motorId` |
 | `1..2` | 2 | `uint16_t` | `ackedCmdId` | 被应答的命令 `cmd_id`（小端序） |
 | `3` | 1 | `uint8_t` | `ackedSeq` | 被应答包的 `seq` |
-| `4` | 1 | `uint8_t` | `errorCode` | 执行状态码（`0` 表示成功） |
+| `4` | 1 | `uint8_t` | `errorCode` | 执行状态码（`CommandAckError`，见下表） |
+
+`CommandAckError`（Byte `4`）错误码定义：
+
+| 值 | 枚举名 | 说明 |
+| :---: | :--- | :--- |
+| `0x00` | `Ok` | 执行成功 |
+| `0x01` | `InvalidPayload` | 载荷长度不符或参数非法 |
+| `0x02` | `InvalidMagic` | `CalibrationBlob` Magic 不匹配（非 `"BQ"`） |
+| `0x03` | `InvalidCrc` | `CalibrationBlob` 内部 CRC16 校验失败 |
+| `0x04` | `InvalidParameter` | 校准参数超范围（NaN/Inf、增益为 0、矩阵奇异等） |
+| `0x05` | `MotorNotDisabled` | 拒绝执行：电机未处于 `Disabled` 状态 |
+| `0x06` | `NoStagedConfig` | `ConfigApply` 空载荷调用前尚未通过 `ConfigWrite` 暂存有效配置 |
+| `0x07` | `StorageError` | 非易失存储（RRAM/Flash）读写或回读校验失败 |
+| `0x08` | `UnsupportedCommand` | 未支持的扩展命令 ID |
+
+### 5.3 `0x0011` FeedbackCalibration（校准模式 1 kHz 实时反馈流，总长 37 Bytes，仅长包流式信道）
+
+电机处于 `CalibrationMode` 且通信在线时，下位机以 1 kHz 频率通过长包信道上发未滤波的实时传感与状态数据，供上位机完成电流增益/相电阻标定、霍尔 Sin/Cos 椭圆拟合与电角度零偏标定：
+
+| CDC `data` Index | 长度 | 数据类型 | 字段名 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `0` | 1 | `uint8_t` | `motorId` | 来源电机 ID |
+| `1` | 1 | `uint8_t` | `state_error` | 与 `0x0008` Byte 1 定义一致（高 3 bit 状态，低 5 bit 故障） |
+| `2` | 1 | `uint8_t` | `flags` | `Bit 0`: `motorReady`（`Running` 且无故障时为 `1`） |
+| `3..4` | 2 | `uint16_t` | `rawHallA` | 霍尔 A 通道原始 ADC 值 |
+| `5..6` | 2 | `uint16_t` | `rawHallB` | 霍尔 B 通道原始 ADC 值 |
+| `7..8` | 2 | `uint16_t` | `Q16_rawEncoder` | 未反向、未补偿的 Q16 原始编码器角 |
+| `9..10` | 2 | `uint16_t` | `Q16_encoder` | 经方向与补偿处理后的 Q16 编码器角 |
+| `11..12` | 2 | `uint16_t` | `Q16_electricAngle` | Q16 电角度 |
+| `13..16` | 4 | `float` | `measuredIA` | A 相瞬时测量电流（A） |
+| `17..20` | 4 | `float` | `measuredIB` | B 相瞬时测量电流（A） |
+| `21..24` | 4 | `float` | `measuredIC` | C 相瞬时测量电流（A） |
+| `25..28` | 4 | `float` | `measuredVbus` | 母线瞬时电压（V） |
+| `29..32` | 4 | `float` | `RAD_accumulatedShaftAngle` | 累计输出轴角度（rad） |
+| `33..36` | 4 | `float` | `RAD_shaftAngularVelocity` | 输出轴瞬时角速度（rad/s） |
 
 ---
 

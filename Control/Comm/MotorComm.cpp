@@ -121,6 +121,11 @@ void MotorComm::handleLongPacket(const HAL::CommPacketView& packet)
         if (packet.payload != nullptr && packet.payloadLength >= 1U)
         {
             setCalibrationMode(packet.payload[0] != 0U);
+            (void)sendCommandAck(packet.cmdId, packet.sequence, CommandAckError::Ok);
+        }
+        else
+        {
+            (void)sendCommandAck(packet.cmdId, packet.sequence, CommandAckError::InvalidPayload);
         }
         return;
     }
@@ -139,10 +144,18 @@ void MotorComm::handleLongPacket(const HAL::CommPacketView& packet)
         return;
     }
 
+    /* Keep comm link alive while host executes config / extended commands. */
+    commSeen = true;
+    motor.resetControlInputTimeout();
+
     /* Forward extended variable-length commands (config / calibration) to extension handler. */
     if (extendedHandler != nullptr)
     {
         extendedHandler(extendedHandlerContext, packet);
+    }
+    else
+    {
+        (void)sendCommandAck(packet.cmdId, packet.sequence, CommandAckError::UnsupportedCommand);
     }
 }
 
@@ -212,6 +225,25 @@ HAL::CommError MotorComm::sendTelemetryFeedback()
         static_cast<uint16_t>(CmdId::FeedbackTelemetry),
         body,
         kCompactTelemetryBodySize);
+}
+
+HAL::CommError MotorComm::sendCommandAck(
+    uint16_t ackedCmdId,
+    uint8_t ackedSeq,
+    CommandAckError errorCode)
+{
+    HAL::CommInterface* targetComm = (longComm != nullptr) ? longComm : getActiveComm();
+    if (targetComm == nullptr)
+    {
+        return HAL::CommError::NotReady;
+    }
+
+    uint8_t body[kCommandAckBodySize] = {};
+    encodeCommandAck(ackedCmdId, ackedSeq, errorCode, body);
+    return targetComm->sendPacket(
+        static_cast<uint16_t>(CmdId::CommandAck),
+        body,
+        kCommandAckBodySize);
 }
 
 bool MotorComm::isConnected() const

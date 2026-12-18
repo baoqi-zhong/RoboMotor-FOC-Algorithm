@@ -35,7 +35,6 @@ struct __attribute__((packed)) CalibrationBlob
     uint8_t magic[2];                                          /* 'B', 'Q' */
 
     /* Encoder calibration (Sensor::EncoderConfig) */
-    uint8_t electricAngleDirectionReverse;                     /* 0 or 1 */
     uint8_t enableCompensation;                                /* 0 or 1 */
     uint16_t electricAngleZeroOffsetQ16;                       /* Q16 electrical angle zero offset */
     float shaftAngleZeroOffset;                                /* Output shaft zero offset in Q16 units */

@@ -52,8 +52,7 @@ bool isBlobHeaderAndCrcValid(const CalibrationBlob& blob, Status& outStatus)
 
 bool isBlobParametersValid(const CalibrationBlob& blob, bool checkSinCos)
 {
-    if (blob.electricAngleDirectionReverse > 1U ||
-        blob.enableCompensation > 1U)
+    if (blob.enableCompensation > 1U)
     {
         return false;
     }
@@ -122,7 +121,6 @@ Status pack(const CalibrationTarget& target, CalibrationBlob& outBlob)
     blob.magic[0] = kCalibrationBlobMagic[0];
     blob.magic[1] = kCalibrationBlobMagic[1];
 
-    blob.electricAngleDirectionReverse = encoderConfig.electricAngleDirectionReverse ? 1U : 0U;
     blob.enableCompensation = encoderConfig.enableCompensation ? 1U : 0U;
     blob.electricAngleZeroOffsetQ16 = encoderConfig.electricAngleZeroOffsetQ16;
     blob.shaftAngleZeroOffset = encoderConfig.shaftAngleZeroOffset;
@@ -276,7 +274,6 @@ Status apply(const CalibrationTarget& target, const CalibrationBlob& blob)
         hasSinCos ? target.sinCosEncoder->getConfig() : Sensor::SinCosEncoderCalibrationData{};
 
     Sensor::EncoderConfig nextEncoderConfig = prevEncoderConfig;
-    nextEncoderConfig.electricAngleDirectionReverse = (blob.electricAngleDirectionReverse != 0U);
     nextEncoderConfig.enableCompensation = (blob.enableCompensation != 0U);
     nextEncoderConfig.electricAngleZeroOffsetQ16 = blob.electricAngleZeroOffsetQ16;
     nextEncoderConfig.shaftAngleZeroOffset = blob.shaftAngleZeroOffset;

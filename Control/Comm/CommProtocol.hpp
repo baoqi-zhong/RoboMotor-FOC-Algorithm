@@ -50,11 +50,26 @@ enum class CmdId : uint16_t
     /* Variable-length channel commands (0x0010+, not supported on Classic CAN) */
     CalibrationMode     = 0x0010U, // body: [enter:1B] (1 = enter calibration mode, 0 = exit)
     FeedbackCalibration = 0x0011U, // Extended calibration snapshot stream
-    ConfigRead          = 0x0012U, // Serialized config read request / response
-    ConfigWrite         = 0x0013U, // Serialized config write chunk
-    ConfigApply         = 0x0014U, // Apply serialized config
-    ConfigSaveFlash     = 0x0015U, // Persist serialized config to Flash
+    ConfigRead          = 0x0012U, // Req body: empty (0B); Resp body: CalibrationBlob (197B)
+    ConfigWrite         = 0x0013U, // Req body: CalibrationBlob (197B) -> stages in RAM + CommandAck
+    ConfigApply         = 0x0014U, // Req body: empty (0B, apply staged) or CalibrationBlob (197B) -> CommandAck
+    ConfigSaveFlash     = 0x0015U, // Req body: empty (0B, save active config to NVM) -> CommandAck
 };
+
+enum class CommandAckError : uint8_t
+{
+    Ok                 = 0x00U,
+    InvalidPayload     = 0x01U,
+    InvalidMagic       = 0x02U,
+    InvalidCrc         = 0x03U,
+    InvalidParameter   = 0x04U,
+    MotorNotDisabled   = 0x05U,
+    NoStagedConfig     = 0x06U,
+    StorageError       = 0x07U,
+    UnsupportedCommand = 0x08U,
+};
+
+inline constexpr uint16_t kCommandAckBodySize = 4U;
 
 namespace CompactTelemetryErrorBits
 {
@@ -66,6 +81,27 @@ constexpr uint8_t gateDriver       = 1U << 4U;
 } // namespace CompactTelemetryErrorBits
 
 inline constexpr uint16_t kCompactTelemetryBodySize = 7U;
+inline constexpr uint16_t kCalibrationFeedbackBodySize = 36U;
+
+struct CalibrationFeedbackSample
+{
+    uint8_t state = 0U;
+    uint8_t errorStatus = 0U;
+    bool motorReady = false;
+
+    uint16_t rawHallA = 0U;
+    uint16_t rawHallB = 0U;
+    uint16_t Q16_rawEncoder = 0U;
+    uint16_t Q16_encoder = 0U;
+    uint16_t Q16_electricAngle = 0U;
+
+    float measuredIA = 0.0f;
+    float measuredIB = 0.0f;
+    float measuredIC = 0.0f;
+    float measuredVbus = 0.0f;
+    float RAD_accumulatedShaftAngle = 0.0f;
+    float RAD_shaftAngularVelocity = 0.0f;
+};
 
 inline uint16_t readLeU16(const uint8_t* ptr)
 {
@@ -95,6 +131,22 @@ inline void writeLeU16(uint8_t* ptr, uint16_t value)
 inline void writeLeI16(uint8_t* ptr, int16_t value)
 {
     writeLeU16(ptr, static_cast<uint16_t>(value));
+}
+
+inline void writeLeF32(uint8_t* ptr, float value)
+{
+    memcpy(ptr, &value, sizeof(float));
+}
+
+inline void encodeCommandAck(
+    uint16_t ackedCmdId,
+    uint8_t ackedSeq,
+    CommandAckError errorCode,
+    uint8_t outBody[kCommandAckBodySize])
+{
+    writeLeU16(&outBody[0], ackedCmdId);
+    outBody[2] = ackedSeq;
+    outBody[3] = static_cast<uint8_t>(errorCode);
 }
 
 inline int16_t saturateFloatToI16(float value)
@@ -154,6 +206,52 @@ inline void encodeCompactTelemetry(
     writeLeI16(&outBody[1], saturateFloatToI16(snapshot.measuredIq * 1000.0f));
     writeLeU16(&outBody[3], snapshot.Q16_encoder);
     writeLeI16(&outBody[5], saturateFloatToI16(snapshot.RAD_shaftAngularVelocity * 100.0f));
+}
+
+/**
+ * @brief Encode a 36-byte FeedbackCalibration (0x0011) body for VariableLength channels.
+ */
+inline void encodeCalibrationFeedback(
+    const CalibrationFeedbackSample& sample,
+    uint8_t outBody[kCalibrationFeedbackBodySize])
+{
+    uint8_t compactErrors = 0U;
+    if ((sample.errorStatus & TelemetryFeedbackErrorBits::overUnderVoltage) != 0U)
+    {
+        compactErrors |= CompactTelemetryErrorBits::overUnderVoltage;
+    }
+    if ((sample.errorStatus & TelemetryFeedbackErrorBits::overCurrent) != 0U)
+    {
+        compactErrors |= CompactTelemetryErrorBits::overCurrent;
+    }
+    if ((sample.errorStatus & TelemetryFeedbackErrorBits::currentSensor) != 0U)
+    {
+        compactErrors |= CompactTelemetryErrorBits::currentSensor;
+    }
+    if ((sample.errorStatus &
+         (TelemetryFeedbackErrorBits::adcCalibrationTimeout |
+          TelemetryFeedbackErrorBits::gateDriverInitTimeout)) != 0U)
+    {
+        compactErrors |= CompactTelemetryErrorBits::initTimeout;
+    }
+    if ((sample.errorStatus & TelemetryFeedbackErrorBits::gateDriver) != 0U)
+    {
+        compactErrors |= CompactTelemetryErrorBits::gateDriver;
+    }
+
+    outBody[0] = static_cast<uint8_t>(((sample.state & 0x07U) << 5U) | compactErrors);
+    outBody[1] = sample.motorReady ? 0x01U : 0x00U;
+    writeLeU16(&outBody[2], sample.rawHallA);
+    writeLeU16(&outBody[4], sample.rawHallB);
+    writeLeU16(&outBody[6], sample.Q16_rawEncoder);
+    writeLeU16(&outBody[8], sample.Q16_encoder);
+    writeLeU16(&outBody[10], sample.Q16_electricAngle);
+    writeLeF32(&outBody[12], sample.measuredIA);
+    writeLeF32(&outBody[16], sample.measuredIB);
+    writeLeF32(&outBody[20], sample.measuredIC);
+    writeLeF32(&outBody[24], sample.measuredVbus);
+    writeLeF32(&outBody[28], sample.RAD_accumulatedShaftAngle);
+    writeLeF32(&outBody[32], sample.RAD_shaftAngularVelocity);
 }
 
 /**

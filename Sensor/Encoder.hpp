@@ -44,6 +44,7 @@ public:
 
     const EncoderConfig& getConfig() const { return encoderConfig; }
     bool setConfig(const EncoderConfig& encoderConfig_);
+    void resetAccumulatedPosition() { initialized = false; }
 
     uint16_t    Q16_rawEncoder                  = 0;        /* 未经过校准补偿的编码器值 */
     uint16_t    Q16_encoder                     = 0;        /* 经过校准补偿的编码器值 */
